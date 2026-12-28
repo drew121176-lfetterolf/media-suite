@@ -1,0 +1,18 @@
+services:
+  media-suite:
+    build: .
+    image: ghcr.io/drew121176-lfetterolf/media-suite:latest
+    container_name: media-suite
+    restart: unless-stopped
+    ports:
+      - "7888:8788"
+    environment:
+      - PUID=99
+      - PGID=100
+      - UMASK=000
+      - OLLAMA_URL=http://192.168.50.87:11434
+      - OLLAMA_MODEL=qwen2.5vl:3b
+      - WHISPER_URL=http://192.168.50.87:9000
+    volumes:
+      - /mnt/user:/media
+      - /mnt/user/appdata/media-suite:/config
