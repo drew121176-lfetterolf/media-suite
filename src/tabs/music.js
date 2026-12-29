@@ -1,4 +1,5 @@
 'use strict';
+const { learnedItem } = require('../core/learned-rules');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -105,12 +106,14 @@ function buildMusicDest(candidate, parsed, settings) {
     discDir: disc && disc > 0 ? `Disc ${disc}/` : '',
     track2: String(candidate.track ?? parsed.track ?? 1).padStart(2, '0'),
     title: candidate.title || parsed.title,
+    track: String(candidate.track ?? parsed.track ?? 1),
+    disc: disc ? String(disc) : '',
     ext: parsed.ext
   };
   return path.join(destRoot, renderTemplate(tpl, tokens));
 }
 
-async function scanMusic(folderPath, settings, { cache, ai, fetchFn = fetch } = {}) {
+async function scanMusic(folderPath, settings, { cache, ai, fetchFn = fetch, learned } = {}) {
   const files = walkAudio(folderPath);
   const items = [];
   const folderAlbumMap = new Map();
@@ -118,6 +121,8 @@ async function scanMusic(folderPath, settings, { cache, ai, fetchFn = fetch } = 
   for (const srcPath of files) {
     const probe = await probeMedia(srcPath);
     const parsed = parseMusicFilename(srcPath, probe.tags || {});
+    const known = learned && learned('music', parsed, srcPath);
+    if (known) { items.push(learnedItem('music', srcPath, parsed, probe, [], known, buildMusicDest(known, parsed, settings))); continue; }
     const fp = await runFpcalc(srcPath);
     let candidates = await lookupAcoustId(fp, settings, cache, fetchFn);
     if (!candidates.length) {

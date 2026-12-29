@@ -4,7 +4,10 @@ const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
 const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { learnedItem } = require('../core/learned-rules');
 const { splitSeasonMarker } = require('../core/season-marker');
+const { lookupAnilistTv } = require('../core/free-lookups');
+const { classifyAnimeFile, mismatchFor } = require('../core/anime-kind');
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|webm)$/i;
 
@@ -100,6 +103,15 @@ function buildAnimeDest(candidate, parsed, probe, settings) {
     epTitle: candidate.epTitle || parsed.epTitle || `Episode ${candidate.episode ?? parsed.episode}`,
     audioTag,
     subTag,
+    absolute: parsed.absoluteEpisode ? String(parsed.absoluteEpisode) : '',
+    englishTitle: candidate.englishTitle || candidate.series || parsed.series,
+    romajiTitle: candidate.romajiTitle || candidate.series || parsed.series,
+    nativeTitle: candidate.nativeTitle || candidate.series || parsed.series,
+    anilistId: candidate.anilistId || '',
+    tmdbId: candidate.source === 'TMDB' ? (candidate.id || '') : '',
+    tmdbTag: candidate.source === 'TMDB' && candidate.id ? ` {tmdb-${candidate.id}}` : '',
+    hdr: probe.hdr || '',
+    ac: probe.ac || '',
     vf: probe.vf || '',
     vc: probe.vc || '',
     specTag: specs ? ` [${specs}]` : '',
@@ -139,14 +151,21 @@ async function searchTmdbAnime(series, settings, cache, fetchFn = fetch) {
   }
 }
 
-async function scanAnime(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false } = {}) {
+async function scanAnime(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false, learned } = {}) {
   const files = walkVideos(folderPath);
   const items = [];
   for (const srcPath of files) {
     const parsed = parseAnimeFilename(srcPath);
     const probe = await probeMedia(srcPath);
     const sidecars = findSidecars(srcPath).map(s => path.basename(s.srcPath));
-    let candidates = await searchTmdbAnime(parsed.series, settings, cache, fetchFn);
+    const known = learned && learned('anime', parsed, srcPath);
+    if (known) { items.push(learnedItem('anime', srcPath, parsed, probe, sidecars, known, buildAnimeDest(known, parsed, probe, settings))); continue; }
+    const guess = classifyAnimeFile(srcPath, parsed, probe);
+    const al = await lookupAnilistTv(parsed, settings, cache, fetchFn);
+    let mismatch = mismatchFor('anime', guess.kind, guess.why);
+    if (!mismatch && al.isMovie) mismatch = mismatchFor('anime', 'movie', 'AniList lists it as a movie');
+    let candidates = al.candidates;
+    if (!candidates.length && !al.isMovie) candidates = await searchTmdbAnime(parsed.series, settings, cache, fetchFn);
     if (!candidates.length) {
       candidates = [{
         id: '',
@@ -164,6 +183,7 @@ async function scanAnime(folderPath, settings, { cache, ai, fetchFn = fetch, use
     }
     let pickedIndex = 0;
     let ollamaReason = parsed.absoluteEpisode ? `Mapped absolute #${parsed.absoluteEpisode} → S${String(parsed.season).padStart(2, '0')}E${String(parsed.episode).padStart(2, '0')}` : 'American SxxExx structure';
+    if (candidates[0].source === 'AniList') ollamaReason = parsed.absoluteEpisode ? `AniList match: absolute #${parsed.absoluteEpisode} → S${String(candidates[0].season).padStart(2, '0')}E${String(candidates[0].episode).padStart(2, '0')}` : 'Top AniList match';
     let usedOllama = false;
     if (useAi && ai && candidates.length > 1) {
       const d = await ai.disambiguateTop5(settings, { tab: 'anime', filename: path.basename(srcPath), clues: parsed, candidates });
@@ -172,11 +192,13 @@ async function scanAnime(folderPath, settings, { cache, ai, fetchFn = fetch, use
       usedOllama = d.usedOllama;
     }
     const picked = candidates[pickedIndex] || candidates[0];
-    const confidence = (picked.source === 'TMDB' && parsed.hasExplicit) ? 'green' : (parsed.hasExplicit ? 'yellow' : 'red');
+    let confidence = ((picked.source === 'TMDB' || picked.source === 'AniList') && parsed.hasExplicit) ? 'green' : (parsed.hasExplicit ? 'yellow' : 'red');
+    if (mismatch) { confidence = 'yellow'; ollamaReason = mismatch; }
     const destPath = buildAnimeDest(picked, parsed, probe, settings);
     items.push({
       id: 'ani-' + crypto.createHash('md5').update(srcPath).digest('hex').slice(0, 10),
       tab: 'anime',
+      mismatch,
       srcPath,
       filename: path.basename(srcPath),
       destPath,
@@ -220,8 +242,8 @@ async function deepSampleAnime(item, settings, { ai }) {
     usedOllama: disamb.usedOllama,
     transcript: transcript.slice(0, 400),
     destPath: buildAnimeDest(picked, item.parsed, item.probe, settings),
-    confidence: disamb.usedOllama ? 'green' : item.confidence,
-    approved: disamb.usedOllama ? true : item.approved
+    confidence: item.mismatch ? 'yellow' : disamb.usedOllama ? 'green' : item.confidence,
+    approved: item.mismatch ? false : disamb.usedOllama ? true : item.approved
   };
 }
 

@@ -13,7 +13,40 @@ function sanitizeSegment(str) {
     .trim();
 }
 
+// Extra tokens shared by every tab. Existing tokens always win.
+function withExtraTokens(tokens) {
+  const t = { ...tokens };
+  const add = (k, v) => { if (t[k] === undefined) t[k] = v === undefined || v === null ? '' : v; };
+  const bare = v => String(v || '').trim().replace(/^\[|\]$/g, '');
+  if (t.series !== undefined) add('title', t.series);
+  if (t.title !== undefined && t.artist === undefined) add('series', t.title);
+  if (t.season2 !== undefined) {
+    add('season', String(Number(t.season2)));
+    add('episode', String(Number(t.episode2)));
+    add('s00e00', 'S' + t.season2 + 'E' + t.episode2 + (t.episodeEnd || ''));
+  }
+  if (t.vf !== undefined) {
+    add('resolution', t.vf);
+    add('codec', t.vc);
+  }
+  if (t.audioTag !== undefined) {
+    add('audio', bare(String(t.audioTag).trim().split(']')[0]));
+    add('subs', bare(t.subTag));
+  }
+  return t;
+}
+
+let tokenCapture = null;
+function captureTokens(fn) {
+  const box = { tokens: {} };
+  tokenCapture = box;
+  try { box.result = fn(); } finally { tokenCapture = null; }
+  return box;
+}
+
 function renderTemplate(template, tokens) {
+  tokens = withExtraTokens(tokens || {});
+  if (tokenCapture) tokenCapture.tokens = tokens;
   let out = String(template || '{title}.{ext}');
   for (const [k, v] of Object.entries(tokens || {})) {
     const val = v === undefined || v === null ? '' : String(v);
@@ -214,6 +247,7 @@ async function refreshPlexLibrary(settings, tab, fetchFn = fetch) {
 }
 
 module.exports = {
+  captureTokens,
   sanitizeSegment,
   renderTemplate,
   findSidecars,

@@ -446,4 +446,4 @@ function createLocalGcd(initialPath) {
  return {setPath,status,queryIssue,queryBarcode,close,getPath:()=>dbPath,open};
 }
 
-module.exports={verifyGcdDb,extractGcdZip,createLocalGcd,parseGcdDate,GCD_MMAP_BYTES};
+module.exports={readZipEntryInfo,verifyGcdDb,extractGcdZip,createLocalGcd,parseGcdDate,GCD_MMAP_BYTES};

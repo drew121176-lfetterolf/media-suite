@@ -20,7 +20,7 @@ function walk(dir, out = []) {
 
 function normalizeKey(tab, filename) {
   const stem = path.basename(filename, path.extname(filename)).toLowerCase();
-  if (tab === 'movies') {
+  if (tab === 'movies' || tab === 'animeMovies') {
     const m = stem.match(/^(.+?)(?:[\s._-]+|\()((?:19|20)\d{2})(?:\)|[\s._-]|$)/);
     const title = (m ? m[1] : stem).replace(/\b(2160p|1080p|720p|480p|4k|uhd|hdr|hevc|x265|x264|bluray|web-dl|remux|atmos|dts|aac)\b.*/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
     return m ? `${title}|${m[2]}` : title;

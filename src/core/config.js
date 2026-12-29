@@ -13,12 +13,24 @@ const DEFAULT_SETTINGS = {
     acoustid: '',
     comicvine: ''
   },
+  metronUser: '',
+  metronPassword: '',
+  animeTitleLanguage: 'english', // 'english' | 'romaji'
+  learnMatches: true,
+  freeLookups: true, // AniList + TVmaze (no keys needed)
+  gcdDbPath: '', // empty = <config>/gcd.db
+  gcdImportDir: '',
+  dockerAutoStart: {
+    enabled: true,
+    stopOnExit: false,
+    containers: 'ollama, Whisper-asr'
+  },
   plex: {
     url: '',
     token: '',
     autoRefresh: false,
     vramGuard: true,
-    sections: { movies: '', tv: '', anime: '', music: '', comics: '' }
+    sections: { movies: '', tv: '', anime: '', animeMovies: '', music: '', comics: '' }
   },
   quietHours: {
     enabled: false,
@@ -40,7 +52,8 @@ const DEFAULT_SETTINGS = {
   destinations: {
     movies: '/media/Movies',
     tv: '/media/TV',
-    anime: '/media/Anime',
+    anime: '/media/Anime', // Anime TV (key kept so older clients keep working)
+    animeMovies: '/media/Anime Movies',
     music: '/media/Music',
     comics: '/media/Comics'
   },
@@ -48,6 +61,7 @@ const DEFAULT_SETTINGS = {
     movies: '{title} ({year}){tmdbTag}/{title} ({year}){editionTag}{specTag}.{ext}',
     tv: '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{specTag}.{ext}',
     anime: '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{audioTag}{subTag}{specTag}.{ext}',
+    animeMovies: '{title} ({year})/{title} ({year}){audioTag}{specTag}.{ext}',
     music: '{artist}/{album} ({year})/{discDir}{track2} - {title}.{ext}',
     comics: '{series} - {issue} ({publisher}) - {date}.{ext}'
   }
@@ -66,6 +80,20 @@ function deepMerge(target, source) {
   return out;
 }
 
+// v1.0.2 migration: the single "Anime" tab became "Anime TV".
+// The internal key stays "anime" so saved settings and the v1.0.0 Android app keep working;
+// an "animeTv" alias is folded into it, and the new Anime Movies entries are filled in.
+function migrateSettings(raw) {
+  const out = structuredClone(raw && typeof raw === 'object' ? raw : {});
+  for (const group of [out.destinations, out.templates, out.plex && out.plex.sections]) {
+    if (group && typeof group === 'object' && group.animeTv !== undefined) {
+      if (group.anime === undefined) group.anime = group.animeTv;
+      delete group.animeTv;
+    }
+  }
+  return out;
+}
+
 class ConfigStore {
   constructor(configDir) {
     this.configDir = configDir || process.env.CONFIG_DIR || '/config';
@@ -78,10 +106,12 @@ class ConfigStore {
     try {
       if (fs.existsSync(this.filePath)) {
         const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-        return deepMerge(structuredClone(DEFAULT_SETTINGS), raw);
+        const merged = deepMerge(structuredClone(DEFAULT_SETTINGS), migrateSettings(raw));
+        merged.settingsVersion = 2;
+        return merged;
       }
     } catch {}
-    return structuredClone(DEFAULT_SETTINGS);
+    return { ...structuredClone(DEFAULT_SETTINGS), settingsVersion: 2 };
   }
 
   get() {
@@ -89,11 +119,11 @@ class ConfigStore {
   }
 
   update(patch) {
-    this.settings = deepMerge(this.settings, patch);
+    this.settings = deepMerge(this.settings, migrateSettings(patch));
     fs.mkdirSync(this.configDir, { recursive: true });
     fs.writeFileSync(this.filePath, JSON.stringify(this.settings, null, 2), 'utf8');
     return this.settings;
   }
 }
 
-module.exports = { DEFAULT_SETTINGS, ConfigStore, deepMerge };
+module.exports = { migrateSettings, DEFAULT_SETTINGS, ConfigStore, deepMerge };

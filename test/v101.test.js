@@ -172,10 +172,10 @@ test('v1.0.1: anime/TV season markers are stripped from the title and set the se
   assert.deepEqual(splitSeasonMarker('Mob Psycho 100'), { series: 'Mob Psycho 100', season: null, marker: '' });
 });
 
-test('v1.0.1: version labels report 1.0.1', () => {
+test('v1.0.2: version labels report 1.0.2', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '1.0.1');
+  assert.equal(pkg.version, '1.0.2');
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /v1\.0\.1/);
+  assert.match(html, /v1\.0\.2/);
   assert.match(html, /id="setOllamaNumCtx"/);
 });

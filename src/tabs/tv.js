@@ -4,7 +4,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
 const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { learnedItem } = require('../core/learned-rules');
 const { splitSeasonMarker } = require('../core/season-marker');
+const { lookupTvmaze } = require('../core/free-lookups');
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|webm)$/i;
 
@@ -109,10 +111,15 @@ function buildTvDest(candidate, parsed, probe, settings) {
   const tokens = {
     series: candidate.series || parsed.series,
     year: candidate.year || parsed.year || 'Unknown',
-    season2: String(parsed.season).padStart(2, '0'),
+    season2: String(candidate.season ?? parsed.season).padStart(2, '0'),
     episode2: String(parsed.episode).padStart(2, '0'),
     episodeEnd: parsed.episodeEnd || '',
     epTitle: candidate.epTitle || parsed.epTitle || `Episode ${parsed.episode}`,
+    tmdbId: candidate.source === 'TMDB' ? (candidate.id || '') : '',
+    tmdbTag: candidate.source === 'TMDB' && candidate.id ? ` {tmdb-${candidate.id}}` : '',
+    hdr: probe.hdr || '',
+    audioTag: probe.audioTag || '',
+    subTag: probe.subTag || '',
     vf: probe.vf || '',
     vc: probe.vc || '',
     ac: probe.ac || '',
@@ -122,14 +129,17 @@ function buildTvDest(candidate, parsed, probe, settings) {
   return path.join(destRoot, renderTemplate(tpl, tokens));
 }
 
-async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false } = {}) {
+async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false, learned } = {}) {
   const files = walkVideos(folderPath);
   const items = [];
   for (const srcPath of files) {
     const parsed = parseTvFilename(srcPath);
     const probe = await probeMedia(srcPath);
     const sidecars = findSidecars(srcPath).map(s => path.basename(s.srcPath));
+    const known = learned && learned('tv', parsed, srcPath);
+    if (known) { items.push(learnedItem('tv', srcPath, parsed, probe, sidecars, known, buildTvDest(known, parsed, probe, settings))); continue; }
     let candidates = await searchTmdbTv(parsed.series, parsed.year, settings, cache, fetchFn);
+    if (!candidates.length) candidates = await lookupTvmaze(parsed, settings, cache, fetchFn);
     if (!candidates.length) {
       candidates = [{
         id: '',
@@ -144,7 +154,7 @@ async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi 
       }];
     }
     let pickedIndex = 0;
-    let ollamaReason = candidates[0].source === 'TMDB' ? 'Top TMDB TV match' : 'Parsed SxxExx from filename';
+    let ollamaReason = candidates[0].source === 'TMDB' ? 'Top TMDB TV match' : candidates[0].source === 'TVmaze' ? 'Matched on TVmaze (free backup source)' : 'Parsed SxxExx from filename';
     let usedOllama = false;
     if (useAi && ai && candidates.length > 1) {
       const d = await ai.disambiguateTop5(settings, { tab: 'tv', filename: path.basename(srcPath), clues: parsed, candidates });
@@ -153,7 +163,7 @@ async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi 
       usedOllama = d.usedOllama;
     }
     const picked = candidates[pickedIndex] || candidates[0];
-    const confidence = (picked.source === 'TMDB' && parsed.hasExplicitEpisode) ? 'green' : (parsed.hasExplicitEpisode ? 'yellow' : 'red');
+    const confidence = ((picked.source === 'TMDB' || (picked.source === 'TVmaze' && picked.score >= 85)) && parsed.hasExplicitEpisode) ? 'green' : (parsed.hasExplicitEpisode ? 'yellow' : 'red');
     const destPath = buildTvDest(picked, parsed, probe, settings);
     items.push({
       id: 'tv-' + crypto.createHash('md5').update(srcPath).digest('hex').slice(0, 10),

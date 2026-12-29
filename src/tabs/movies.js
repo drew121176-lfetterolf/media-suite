@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
 const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { learnedItem } = require('../core/learned-rules');
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|webm)$/i;
 const EDITION_RX = /\b(Director'?s\s*Cut|Extended(?:\s*Edition)?|Unrated|IMAX(?:\s*Edition)?|Theatrical(?:\s*Cut)?|Final\s*Cut|Ultimate\s*Edition|Remastered|Special\s*Edition)\b/i;
@@ -87,6 +88,8 @@ function buildMovieDest(candidate, parsed, probe, settings) {
     tmdbTag: candidate.id ? ` {tmdb-${candidate.id}}` : '',
     edition: parsed.edition || '',
     editionTag: parsed.edition ? ` {edition-${parsed.edition}}` : '',
+    audioTag: probe.audioTag || '',
+    subTag: probe.subTag || '',
     vf: probe.vf || '',
     vc: probe.vc || '',
     hdr: probe.hdr || '',
@@ -102,13 +105,15 @@ function buildMovieDest(candidate, parsed, probe, settings) {
   return path.join(destRoot, rel);
 }
 
-async function scanMovies(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false } = {}) {
+async function scanMovies(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false, learned } = {}) {
   const files = walkVideos(folderPath);
   const items = [];
   for (const srcPath of files) {
     const parsed = parseMovieFilename(srcPath);
     const probe = await probeMedia(srcPath);
     const sidecars = findSidecars(srcPath).map(s => path.basename(s.srcPath));
+    const known = learned && learned('movies', parsed, srcPath);
+    if (known) { items.push(learnedItem('movies', srcPath, parsed, probe, sidecars, known, buildMovieDest(known, parsed, probe, settings))); continue; }
     let candidates = await searchTmdbMovies(parsed.title, parsed.year, settings, cache, fetchFn);
 
     if (!candidates.length) {
@@ -200,4 +205,4 @@ async function deepSampleMovie(item, settings, { ai }) {
   };
 }
 
-module.exports = { parseMovieFilename, buildMovieDest, scanMovies, deepSampleMovie };
+module.exports = { searchTmdbMovies, walkVideos, parseMovieFilename, buildMovieDest, scanMovies, deepSampleMovie };

@@ -1,4 +1,5 @@
 'use strict';
+const { learnedItem } = require('../core/learned-rules');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -100,39 +101,117 @@ function buildComicDest(candidate, srcPath, settings) {
     date: candidate.date || 'Unknown',
     ext
   };
+  const yr = (String(candidate.date || '').match(/(?:18|19|20)\d{2}/) || [''])[0];
+  tokens.year = yr || 'Unknown';
+  tokens.decade = yr ? yr.slice(0, 3) + '0s' : 'Unknown';
+  tokens.letter = (tokens.series.replace(/^the\s+/i, '').match(/[a-z0-9]/i) || ['#'])[0].toUpperCase();
   return path.join(destRoot, renderTemplate(tpl, tokens));
 }
 
+function gcdLabel(filePath) {
+  const stem = path.basename(filePath).replace(/\.[^.]+$/, '');
+  const m = stem.match(/(?:19|20)\d{2}[-_.]?\d{2}[-_.]?\d{2}/);
+  return m ? m[0] : stem;
+}
+
+function shortCount(n) {
+  return n >= 1000 ? Math.round(n / 1000) + 'k' : String(n);
+}
+
+// Adapter over the Comic Renamer GCD reader.
+function openGcd(dbPath) {
+  const g = GcdLocal.createLocalGcd(dbPath);
+  const st = g.status();
+  if (!st.connected || !st.indexLoaded) {
+    g.close();
+    throw new Error(st.error || 'Could not open this GCD database.');
+  }
+  return {
+    stats: st,
+    close: () => g.close(),
+    search(q) {
+      let hits = q.barcode ? g.queryBarcode(q.barcode) : [];
+      if (!hits.length) hits = g.queryIssue({ series: q.series, issue: q.issue, publisher: q.publisher, date: q.date });
+      return hits.map(h => ({ ...h.meta, issueId: h.id, score: Math.min(100, h.score) }));
+    }
+  };
+}
+
 class ComicScanner {
-  constructor(configDir) {
+  constructor(configDir, opts = {}) {
     this.configDir = configDir || process.env.CONFIG_DIR || '/config';
-    this.gcdDbPath = path.join(this.configDir, 'gcd.db');
+    this.gcdDbPath = opts.gcdDbPath && fs.existsSync(opts.gcdDbPath) ? opts.gcdDbPath : path.join(this.configDir, 'gcd.db');
     this.gcd = null;
     this.gcdSeriesCount = 0;
+    this.gcdIssueCount = 0;
+    this.lookup = Lookup.createLookup(opts.fetchFn || fetch, {
+      cacheFile: path.join(this.configDir, 'comic-lookup-cache.json'),
+      paceMs: opts.paceMs ?? 1200,
+      hostPace: { 'metron.cloud': opts.paceMs ?? 3100 } // Metron: 20 requests per minute
+    });
     this._initGcd();
   }
 
   _initGcd() {
+    this.gcd = null; this.gcdSeriesCount = 0; this.gcdIssueCount = 0;
     try {
-      if (fs.existsSync(this.gcdDbPath) && typeof GcdLocal.openLocalGcd === 'function') {
-        this.gcd = GcdLocal.openLocalGcd(this.gcdDbPath);
-        if (this.gcd && typeof this.gcd.stats === 'function') {
-          this.gcdSeriesCount = this.gcd.stats().seriesCount || 0;
-        }
+      if (fs.existsSync(this.gcdDbPath)) {
+        this.gcd = openGcd(this.gcdDbPath);
+        this.gcdSeriesCount = this.gcd.stats.seriesCount || 0;
+        this.gcdIssueCount = this.gcd.stats.issueCount || 0;
       }
     } catch {
       this.gcd = null;
     }
   }
 
-  getGcdStats() {
-    return { available: !!this.gcd, path: this.gcdDbPath, seriesCount: this.gcdSeriesCount };
+  closeGcd() {
+    if (this.gcd) this.gcd.close();
+    this.gcd = null; this.gcdSeriesCount = 0; this.gcdIssueCount = 0;
   }
 
-  async scan(folderPath, settings, { cache, ai, useAi = false } = {}) {
+  // Hot-swap the active database. Throws (leaving nothing open) if the new one fails.
+  switchGcd(dbPath) {
+    this.closeGcd();
+    const g = openGcd(dbPath);
+    this.gcd = g; this.gcdDbPath = dbPath;
+    this.gcdSeriesCount = g.stats.seriesCount || 0;
+    this.gcdIssueCount = g.stats.issueCount || 0;
+  }
+
+  getGcdStats() {
+    const available = !!this.gcd;
+    const name = available ? path.basename(this.gcdDbPath) : '';
+    const label = available ? gcdLabel(this.gcdDbPath) : '';
+    return {
+      available, path: this.gcdDbPath, name, label,
+      seriesCount: this.gcdSeriesCount, issueCount: this.gcdIssueCount,
+      statusText: available ? 'GCD: ' + label + ' (' + shortCount(this.gcdSeriesCount) + ' series)' : 'GCD: Not mounted'
+    };
+  }
+
+  // Comic Vine, then Metron. Only called when local sources found nothing.
+  async onlineLookup(meta, settings) {
+    const cvKey = (settings.apiKeys && settings.apiKeys.comicvine) || '';
+    const cfg = { ...C.DEFAULTS, comicVineKey: cvKey, metronUser: settings.metronUser || '', metronPassword: settings.metronPassword || '' };
+    if (cvKey) {
+      try {
+        const hits = (await this.lookup.comicVine(meta, cfg)).filter(h => h.score >= 80);
+        if (hits.length) return hits.slice(0, 5).map(h => ({ ...h, source: 'Comic Vine' }));
+      } catch {}
+    }
+    if (cfg.metronPassword) {
+      try { return await this.lookup.metronSearch(meta, cfg); } catch {}
+    }
+    return [];
+  }
+
+  async scan(folderPath, settings, { cache, ai, useAi = false, learned } = {}) {
     const files = walkComics(folderPath);
     const items = [];
     const folderSeriesMap = new Map();
+    this.lookup.begin();
+    this.lookup.resetMetron();
 
     for (const srcPath of files) {
       const filename = path.basename(srcPath);
@@ -145,9 +224,7 @@ class ComicScanner {
       let page2Buf = null;
       let pageCount = 0;
       try {
-        if (typeof Archive.readArchiveMeta === 'function') {
-          embedded = await Archive.readArchiveMeta(srcPath) || {};
-        }
+        embedded = ((await Archive.extract(srcPath)) || {}).meta || {};
         if (typeof Archive.extractCover === 'function') {
           const cov = await Archive.extractCover(srcPath);
           if (cov && cov.buffer) coverBuf = cov.buffer;
@@ -165,11 +242,22 @@ class ComicScanner {
       const dateGuess = embedded.date || parsed.date || '';
       const formatLabel = formatFlags.isAnnual ? 'Annual' : formatFlags.isTpb ? 'TPB' : formatFlags.isOneShot ? 'One-Shot' : '';
 
+      const lp = { ...parsed, decodedStem, formatFlags, barcode, embedded, pageCount };
+      const known = learned && learned('comics', lp, srcPath);
+      if (known) {
+        // The rule fixes the series; fill in this issue's date from the local DB when possible.
+        if (!known.date && this.gcd) {
+          try { const h = this.gcd.search({ series: known.series, issue: known.issue, publisher: known.publisher })[0]; if (h) known.date = h.date || ''; } catch {}
+        }
+        items.push(learnedItem('comics', srcPath, lp, { size: fs.statSync(srcPath).size, ext: path.extname(srcPath).toLowerCase() }, [], known, buildComicDest(known, srcPath, settings)));
+        continue;
+      }
+
       const candidates = [];
       // 2. Local GCD lookup if gcd.db is mounted
       if (this.gcd && typeof this.gcd.search === 'function') {
         try {
-          const gcdHits = this.gcd.search({ series: seriesGuess, issue: issueGuess, publisher: pubGuess, barcode });
+          const gcdHits = this.gcd.search({ series: seriesGuess, issue: issueGuess, publisher: pubGuess, date: dateGuess, barcode });
           for (const h of (gcdHits || []).slice(0, 5)) {
             candidates.push({
               id: String(h.issueId || h.seriesId || ''),
@@ -203,6 +291,20 @@ class ComicScanner {
         });
       }
 
+      // 3b. Online backups: Comic Vine, then Metron
+      if (!candidates.length) {
+        const hits = await this.onlineLookup({ series: seriesGuess, issue: String(issueGuess), publisher: pubGuess, date: dateGuess }, settings);
+        for (const h of hits) {
+          const m = h.meta || {};
+          candidates.push({
+            id: String(h.id || ''), source: h.source, series: m.series || seriesGuess, issue: m.issue || issueGuess,
+            publisher: m.publisher || pubGuess || 'Unknown', date: m.date || dateGuess || '', formatLabel,
+            label: h.label || m.series, subtitle: [m.publisher, m.date].filter(Boolean).join(' · '),
+            score: Math.min(100, Math.round(h.score || 90))
+          });
+        }
+      }
+
       // 4. Shorthand / Best-guess fallback (Yellow for unlisted indie books)
       if (!candidates.length) {
         candidates.push({
@@ -233,7 +335,8 @@ class ComicScanner {
       let ollamaReason = candidates[0].source === 'ComicInfo.xml'
         ? 'Embedded ComicInfo.xml metadata found'
         : candidates[0].source === 'Local GCD'
-          ? 'Matched in local 7.2 GB GCD SQLite database'
+          ? 'Matched in local GCD database'
+          : (candidates[0].source === 'Comic Vine' || candidates[0].source === 'Metron') ? 'Matched on ' + candidates[0].source
           : 'Shorthand decoded — verify or run Deep Sample for Ollama cover/indicia check';
       let usedOllama = false;
 
@@ -251,7 +354,7 @@ class ComicScanner {
       }
 
       const picked = candidates[pickedIndex] || candidates[0];
-      const confidence = (picked.source === 'Local GCD' || picked.source === 'ComicInfo.xml') ? 'green' : 'yellow';
+      const confidence = (['Local GCD', 'ComicInfo.xml', 'Comic Vine', 'Metron'].includes(picked.source)) ? 'green' : 'yellow';
       const destPath = buildComicDest(picked, srcPath, settings);
 
       items.push({
@@ -271,6 +374,7 @@ class ComicScanner {
         usedOllama
       });
     }
+    this.lookup.end();
     return items;
   }
 
@@ -328,4 +432,4 @@ class ComicScanner {
   }
 }
 
-module.exports = { ComicScanner, decodeShorthandFilename, buildComicDest, SHORTHAND_MAP };
+module.exports = { openGcd, gcdLabel, ComicScanner, decodeShorthandFilename, buildComicDest, SHORTHAND_MAP };

@@ -16,3 +16,4 @@ services:
     volumes:
       - /mnt/user:/media
       - /mnt/user/appdata/media-suite:/config
+      - /var/run/docker.sock:/var/run/docker.sock # optional: start Ollama and Whisper

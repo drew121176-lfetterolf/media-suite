@@ -19,11 +19,13 @@
     return v.toFixed(i ? 1 : 0) + ' ' + u[i];
   };
 
-  function toast(msg) {
+  let toastTimer;
+  function toast(msg, ms = 3200) {
     const t = $('toast');
     t.textContent = msg;
     t.classList.remove('hidden');
-    setTimeout(() => t.classList.add('hidden'), 3200);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.add('hidden'), ms);
   }
 
   async function api(url, opts = {}) {
@@ -46,18 +48,16 @@
       pGpu.className = 'pill ' + (g.state === 'idle' ? 'ok' : g.state === 'quiet-hours' ? 'warn' : 'busy');
 
       const ol = s.connectivity && s.connectivity.ollama;
-      const pOl = $('pillOllama');
-      pOl.textContent = 'Ollama: ' + (ol && ol.ok ? (ol.model || 'Online') : 'Offline');
-      pOl.className = 'pill ' + (ol && ol.ok ? 'ok' : 'warn');
-
+      state.docker = s.docker;
+      svcPill('pillOllama', 'Ollama', ol, 'ollama', (ol && ol.model) || 'Online');
       const wh = s.connectivity && s.connectivity.whisper;
-      const pWh = $('pillWhisper');
-      pWh.textContent = 'Whisper: ' + (wh && wh.ok ? 'Online' : 'Offline');
-      pWh.className = 'pill ' + (wh && wh.ok ? 'ok' : 'warn');
+      svcPill('pillWhisper', 'Whisper', wh, 'whisper', 'Online');
+      if (s.docker) { $('dockerMsg').textContent = s.docker.message; $('dockerMsg').className = 'test-result ' + (s.docker.available ? 'good' : 'warn-token'); }
 
       const gcd = s.gcd || {};
       const pGcd = $('pillGcd');
-      pGcd.textContent = gcd.available ? `GCD: ${(gcd.seriesCount || 0).toLocaleString()} series` : 'GCD: Not mounted';
+      pGcd.textContent = gcd.statusText || 'GCD: Not mounted';
+      pGcd.title = gcd.name || '';
       pGcd.className = 'pill ' + (gcd.available ? 'ok' : '');
     } catch {}
   }
@@ -97,6 +97,7 @@
     $('setTplMusic').value = (s.templates && s.templates.music) || '';
     $('setDestComics').value = (s.destinations && s.destinations.comics) || '/media/Comics';
     $('setTplComics').value = (s.templates && s.templates.comics) || '';
+    fillExtra(s);
   }
 
   function updateTabVisibility() {
@@ -112,6 +113,7 @@
     $('viewUndo').classList.toggle('hidden', viewName !== 'undo');
     $('viewSettings').classList.toggle('hidden', viewName !== 'settings');
     if (viewName === 'undo') loadUndoHistory();
+    if (viewName === 'settings') { loadGcd(); loadRules(); }
   }
 
   function renderItems() {
@@ -154,6 +156,8 @@
         <td>
           <div>${esc(cand.label || cand.title || cand.series || 'Unmatched')}</div>
           <div class="dest-path">&rarr; ${esc(it.destPath)}</div>
+          ${it.mismatch && !it.manualOverride ? `<div class="warn-token">⚠ ${esc(it.mismatch)}</div>` : ''}
+          ${it.learned && !it.manualOverride ? `<div class="learned-note">${esc(it.ollamaReason)}</div>` : ''}
         </td>
         <td>${chips.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</td>
         <td><button class="btn btn-sm btn-secondary" data-deep="${esc(it.id)}">Deep Sample</button></td>
@@ -198,6 +202,7 @@
       </div>
       ${it.sidecars && it.sidecars.length ? `<div style="margin-bottom:10px"><span class="muted">Traveling Sidecars:</span> ${it.sidecars.map(s => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
       ${it.transcript ? `<div style="margin-bottom:10px"><span class="muted">Whisper Transcript:</span> <div class="cand-sub">"${esc(it.transcript)}"</div></div>` : ''}
+      ${editForm(it, picked)}
       <div style="font-weight:700; margin: 10px 0 6px;">Top-5 Database Candidates (1-Click Override)</div>
       <div class="cand-list">${candsHtml}</div>
     `;
@@ -293,7 +298,7 @@
         const res = await api('/api/override', { method: 'POST', body: { itemId, candidateIndex } });
         state.items = state.items.map(x => x.id === itemId ? res.item : x);
         renderItems();
-        toast('Candidate overridden — destination updated');
+        toast(res.rule ? 'Match changed. Media Suite will remember this fix.' : 'Candidate overridden — destination updated');
       } catch (err) {
         toast('Override error: ' + err.message);
       }
@@ -418,7 +423,7 @@
   });
 
   // Settings save
-  $('btnSaveSettings').addEventListener('click', async () => {
+  async function saveSettings() {
     const patch = {
       ollamaUrl: $('setOllamaUrl').value.trim(),
       ollamaModel: $('setOllamaModel').value.trim(),
@@ -453,20 +458,26 @@
         tv: $('setDestTv').value.trim(),
         anime: $('setDestAnime').value.trim(),
         music: $('setDestMusic').value.trim(),
-        comics: $('setDestComics').value.trim()
+        comics: $('setDestComics').value.trim(),
+        animeMovies: $('setDestAnimeMovies').value.trim()
       },
       templates: {
         movies: $('setTplMovies').value.trim(),
         tv: $('setTplTv').value.trim(),
         anime: $('setTplAnime').value.trim(),
         music: $('setTplMusic').value.trim(),
-        comics: $('setTplComics').value.trim()
+        comics: $('setTplComics').value.trim(),
+        animeMovies: $('setTplAnimeMovies').value.trim()
       }
     };
-    state.settings = await api('/api/settings', { method: 'POST', body: patch });
-    toast('Settings saved');
-    loadStatus();
-  });
+    try {
+      state.settings = await api('/api/settings', { method: 'POST', body: { ...patch, ...extraSettings() } });
+      toast('Settings saved');
+      loadStatus();
+    } catch (err) { toast(err.message, 6000); }
+  }
+  $('btnSaveSettings').addEventListener('click', saveSettings);
+  document.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', saveSettings));
 
   // Quick toggle sync
   ['chkSibling', 'chkAlbumLock', 'chkSeriesLock', 'chkBarcode'].forEach(id => {
@@ -483,24 +494,237 @@
     });
   });
 
+
+  const TABS = { movies: ['Movies', 'Movies'], tv: ['Tv', 'TV Series'], anime: ['Anime', 'Anime TV'], animeMovies: ['AnimeMovies', 'Anime Movies'], music: ['Music', 'Music'], comics: ['Comics', 'Comics'] };
+  const EDIT_FIELDS = { movies: ['title', 'year'], animeMovies: ['title', 'year'], tv: ['series', 'year', 'season'], anime: ['series', 'year', 'season'], music: ['artist', 'album', 'title', 'year'], comics: ['series', 'publisher'] };
+  let tokenMap = null;
+  const prevTimers = {}, prevSeq = {};
+
+  function svcPill(id, name, conn, svc, onText) {
+    const el = $(id);
+    const d = state.docker && state.docker.services && state.docker.services[svc];
+    if (conn && conn.ok) { el.textContent = name + ': ' + onText; el.className = 'pill ok'; el.title = ''; return; }
+    if (d && d.state === 'starting') { el.textContent = name + ': Starting…'; el.className = 'pill busy'; return; }
+    el.className = 'pill warn';
+    el.title = (d && d.state === 'error' && d.message) || (state.docker && !state.docker.available ? state.docker.message : '');
+    el.innerHTML = name + ': Offline' + (d ? ' <button class="pill-btn" data-start="' + svc + '">Start</button>' : '');
+  }
+  $('statusPills').addEventListener('click', async e => {
+    const b = e.target.closest('[data-start]');
+    if (!b) return;
+    if (state.docker && !state.docker.available) { toast(state.docker.message, 9000); return; }
+    try {
+      await api('/api/docker/start', { method: 'POST', body: { service: b.dataset.start } });
+      b.parentElement.textContent = 'Starting…';
+      for (let i = 0; i < 50; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        await loadStatus();
+        const d = state.docker.services[b.dataset.start];
+        if (!d || d.state !== 'starting') { if (d && d.state === 'error') toast(d.message, 7000); break; }
+      }
+    } catch (err) { toast(err.message, 7000); }
+  });
+
+  function extraSettings() {
+    return {
+      metronUser: $('setMetronUser').value.trim(),
+      metronPassword: $('setMetronPass').value,
+      freeLookups: $('setFreeLookups').checked,
+      learnMatches: $('setLearn').checked,
+      animeTitleLanguage: $('setAnimeLang').value,
+      dockerAutoStart: { enabled: $('setDockerStart').checked, stopOnExit: $('setDockerStop').checked, containers: $('setDockerNames').value.trim() }
+    };
+  }
+  function fillExtra(s) {
+    $('setMetronUser').value = s.metronUser || '';
+    $('setMetronPass').value = s.metronPassword || '';
+    $('setFreeLookups').checked = s.freeLookups !== false;
+    $('setLearn').checked = s.learnMatches !== false;
+    $('setAnimeLang').value = s.animeTitleLanguage || 'english';
+    const d = s.dockerAutoStart || {};
+    $('setDockerStart').checked = d.enabled !== false;
+    $('setDockerStop').checked = !!d.stopOnExit;
+    $('setDockerNames').value = d.containers ?? 'ollama, Whisper-asr';
+    $('setDestAnimeMovies').value = (s.destinations && s.destinations.animeMovies) || '/media/Anime Movies';
+    $('setTplAnimeMovies').value = (s.templates && s.templates.animeMovies) || '';
+    Object.keys(TABS).forEach(refreshPreview);
+  }
+
+  // Key tests use whatever is typed right now.
+  function liveKeys() {
+    return { ...extraSettings(), ollamaUrl: $('setOllamaUrl').value.trim(), ollamaModel: $('setOllamaModel').value.trim(), whisperUrl: $('setWhisperUrl').value.trim(),
+      apiKeys: { tmdb: $('setKeyTmdb').value.trim(), acoustid: $('setKeyAcoustid').value.trim(), comicvine: $('setKeyComicvine').value.trim() },
+      plex: { url: $('setPlexUrl').value.trim(), token: $('setPlexToken').value.trim() } };
+  }
+  function showResult(r) {
+    const el = $('res-' + r.service);
+    el.className = 'test-result ' + (r.ok ? 'good' : 'bad');
+    el.textContent = (r.ok ? '✔ ' : '✘ ') + (r.label || r.service) + ': ' + r.message;
+  }
+  async function runTest(service) {
+    const list = service === 'all' ? [...document.querySelectorAll('[data-test]')].map(b => b.dataset.test) : [service];
+    list.forEach(s => { $('res-' + s).className = 'test-result'; $('res-' + s).textContent = 'Testing…'; });
+    try {
+      const r = await api('/api/test-key', { method: 'POST', body: { service, settings: liveKeys() } });
+      (r.results || [r]).forEach(showResult);
+    } catch (err) { list.forEach(s => showResult({ service: s, ok: false, message: err.message })); }
+  }
+  document.querySelectorAll('[data-test]').forEach(b => b.addEventListener('click', () => runTest(b.dataset.test)));
+  $('btnTestAll').addEventListener('click', () => runTest('all'));
+
+  const destEl = t => $('setDest' + TABS[t][0]);
+  const tplEl = t => $('setTpl' + TABS[t][0]);
+  async function refreshPreview(t) {
+    const seq = prevSeq[t] = (prevSeq[t] || 0) + 1;
+    try {
+      const r = await api('/api/templates/preview', { method: 'POST', body: { tab: t, template: tplEl(t).value.trim(), destination: destEl(t).value.trim() } });
+      if (seq !== prevSeq[t]) return;
+      $('dprev-' + t).textContent = '→ ' + r.path;
+      $('tprev-' + t).innerHTML = '<div>→ ' + esc(r.path) + '</div>' +
+        (r.unknown.length ? '<div class="bad-token">Unknown token: ' + r.unknown.map(u => '<code>' + esc(u) + '</code>').join(' ') + '</div>' : '') +
+        r.warnings.map(w => '<div class="warn-token">' + esc(w) + '</div>').join('');
+      tplEl(t).classList.toggle('invalid', r.unknown.length > 0);
+    } catch {}
+  }
+  $('tplSection').addEventListener('input', e => {
+    const t = e.target.dataset.dest || e.target.dataset.template;
+    if (!t) return;
+    clearTimeout(prevTimers[t]);
+    prevTimers[t] = setTimeout(() => refreshPreview(t), 120);
+  });
+  $('tplSection').addEventListener('click', async e => {
+    const br = e.target.closest('[data-browse]');
+    if (br) { const el = destEl(br.dataset.browse); return startBrowse(el.value.trim(), { title: TABS[br.dataset.browse][1] + ' destination', onPick: p => { el.value = p; refreshPreview(br.dataset.browse); } }); }
+    const k = e.target.closest('[data-key]');
+    if (k) {
+      const t = k.dataset.key, box = $('key-' + t);
+      if (!tokenMap) tokenMap = (await api('/api/templates/tokens')).tabs;
+      box.innerHTML = '<div class="hint">Tap a token to insert it where your cursor is.</div>' + tokenMap[t].map(x =>
+        '<button class="token-item" data-insert="' + esc(x.token) + '" data-t="' + t + '"><code>' + esc(x.token) + '</code><span>' + esc(x.description) + '</span><em>' + esc(x.example) + '</em></button>').join('');
+      box.classList.toggle('hidden');
+      return;
+    }
+    const ins = e.target.closest('[data-insert]');
+    if (ins) {
+      const t = ins.dataset.t, el = tplEl(t);
+      const a = el.selectionStart ?? el.value.length, b = el.selectionEnd ?? a;
+      el.setRangeText(ins.dataset.insert, a, b, 'end');
+      el.focus();
+      refreshPreview(t);
+    }
+  });
+
   // Browse modal
+  async function startBrowse(p, mode) {
+    state.browseMode = mode;
+    $('browseTitle').textContent = mode.title || 'Browse Folders';
+    $('btnNewFolder').classList.toggle('hidden', !!mode.files);
+    $('btnSelectBrowse').classList.toggle('hidden', !!mode.files);
+    $('newFolderRow').classList.add('hidden');
+    let cur = p || '';
+    for (;;) {
+      try { await openBrowse(cur); return; } catch (err) {
+        if (!cur) { toast(err.message); return; }
+        const up = cur.replace(/\/[^/]*\/?$/, '');
+        cur = up && up !== cur ? up : '';
+      }
+    }
+  }
   async function openBrowse(p) {
-    const res = await api('/api/browse?path=' + encodeURIComponent(p));
-    state.browsePath = res.path;
+    const m = state.browseMode || {};
+    const res = await api('/api/browse?path=' + encodeURIComponent(p || '') + (m.files ? '&files=gcd' : ''));
+    state.browsePath = res.path; state.browseParent = res.parent;
     $('browseCurrent').textContent = res.path;
-    $('browseList').innerHTML = `<div class="browse-item" data-dir="${esc(res.parent)}">.. (Parent)</div>` +
-      res.dirs.map(d => `<div class="browse-item" data-dir="${esc(d.path)}">${esc(d.name)}/</div>`).join('');
+    $('btnBrowseUp').disabled = !!res.atRoot;
+    $('browseErr').textContent = '';
+    const rows = (res.files || []).map(f => '<div class="browse-item file" data-file="' + esc(f.path) + '"><span>🗄 ' + esc(f.name) + '</span><span class="muted">' + fmtBytes(f.size) + '</span></div>')
+      .concat(res.dirs.map(d => '<div class="browse-item" data-dir="' + esc(d.path) + '">📁 ' + esc(d.name) + '</div>'));
+    $('browseList').innerHTML = rows.join('') || '<div class="empty-state">' + (m.files ? 'No .db or .zip files here.' : 'No subfolders here.') + '</div>';
     $('browseModal').classList.remove('hidden');
   }
-  $('btnBrowse').addEventListener('click', () => openBrowse($('scanPath').value.trim() || '/media'));
-  $('btnCloseBrowse').addEventListener('click', () => $('browseModal').classList.add('hidden'));
+  const closeBrowse = () => $('browseModal').classList.add('hidden');
+  $('btnBrowse').addEventListener('click', () => startBrowse($('scanPath').value.trim(), { onPick: p => { $('scanPath').value = p; } }));
+  $('btnCloseBrowse').addEventListener('click', closeBrowse);
+  $('btnBrowseUp').addEventListener('click', () => openBrowse(state.browseParent));
   $('browseList').addEventListener('click', e => {
-    const el = e.target.closest('[data-dir]');
-    if (el) openBrowse(el.dataset.dir);
+    const d = e.target.closest('[data-dir]');
+    if (d) return openBrowse(d.dataset.dir);
+    const f = e.target.closest('[data-file]');
+    if (f) { closeBrowse(); state.browseMode.onPick(f.dataset.file); }
   });
-  $('btnSelectBrowse').addEventListener('click', () => {
-    $('scanPath').value = state.browsePath;
-    $('browseModal').classList.add('hidden');
+  $('btnSelectBrowse').addEventListener('click', () => { closeBrowse(); state.browseMode.onPick(state.browsePath); });
+  $('btnNewFolder').addEventListener('click', () => { $('newFolderRow').classList.toggle('hidden'); $('newFolderName').value = ''; $('newFolderName').focus(); });
+  async function makeFolder() {
+    try {
+      const r = await api('/api/browse/mkdir', { method: 'POST', body: { path: state.browsePath, name: $('newFolderName').value } });
+      $('newFolderRow').classList.add('hidden');
+      await openBrowse(r.path);
+    } catch (err) { $('browseErr').textContent = err.message; }
+  }
+  $('btnCreateFolder').addEventListener('click', makeFolder);
+  $('newFolderName').addEventListener('keydown', e => { if (e.key === 'Enter') makeFolder(); });
+
+  // GCD import
+  const num = n => Number(n || 0).toLocaleString();
+  let gcdTimer = null;
+  function renderGcd(r) {
+    const c = r.current || {}, j = r.job || {};
+    state.gcdDir = r.startDir;
+    $('gcdCurrent').textContent = c.available ? 'Current: ' + c.name + ' · ' + num(c.seriesCount) + ' series · ' + num(c.issueCount) + ' issues' : 'Current: no GCD database loaded';
+    const box = $('gcdBody');
+    clearTimeout(gcdTimer);
+    if (['extracting', 'copying', 'switching'].includes(j.state)) {
+      const pct = j.state === 'switching' ? 100 : j.total ? Math.floor(j.done / j.total * 100) : 0;
+      const what = { extracting: 'Unzipping and checking', copying: 'Copying', switching: 'Switching to the new database' }[j.state];
+      box.innerHTML = '<div class="hint">' + what + ' ' + esc(j.name || '') + ' — ' + pct + '% (' + fmtBytes(j.done) + ' of ' + fmtBytes(j.total) + ')</div><div class="bar"><div style="width:' + pct + '%"></div></div>';
+      gcdTimer = setTimeout(loadGcd, 700);
+    } else if (j.state === 'ready') {
+      const o = j.current || {}, n = j.incoming;
+      box.innerHTML = '<table class="cmp"><tr><th></th><th>Current</th><th>New</th></tr><tr><td>File</td><td>' + esc(o.name || 'None') + '</td><td>' + esc(n.name) + '</td></tr>' +
+        '<tr><td>Series</td><td>' + num(o.seriesCount) + '</td><td>' + num(n.seriesCount) + '</td></tr><tr><td>Issues</td><td>' + num(o.issueCount) + '</td><td>' + num(n.issueCount) + '</td></tr></table>' +
+        '<div class="hint">✔ Valid GCD database (' + fmtBytes(n.size) + '). ' + (o.available ? 'The old copy in Media Suite is deleted after the switch.' : '') + '</div>' +
+        '<div class="inline" style="margin-top:8px"><button class="btn btn-success" data-gcd="replace" data-id="' + esc(j.id) + '">' + (o.available ? 'Replace' : 'Import') + '</button><button class="btn btn-ghost" data-gcd="cancel">Cancel</button></div>';
+    } else if (j.state === 'done') box.innerHTML = '<div class="test-result good">✔ Now using ' + esc(j.name) + '</div>';
+    else if (j.state === 'error') box.innerHTML = '<div class="test-result bad">✘ ' + esc(j.error) + '</div>';
+    else box.innerHTML = '';
+    if (state.gcdWas && state.gcdWas !== j.state && j.state === 'done') loadStatus();
+    state.gcdWas = j.state;
+  }
+  async function loadGcd() { try { renderGcd(await api('/api/gcd/import')); } catch {} }
+  async function gcdCall(action, body) {
+    try { await api('/api/gcd/import/' + action, { method: 'POST', body }); state.gcdWas = 'busy'; await loadGcd(); }
+    catch (err) { $('gcdBody').innerHTML = '<div class="test-result bad">✘ ' + esc(err.message) + '</div>'; }
+  }
+  $('btnGcdBrowse').addEventListener('click', () => startBrowse(state.gcdDir, { title: 'Pick a GCD database (.db or .zip)', files: true, onPick: p => gcdCall('check', { path: p }) }));
+  $('gcdBody').addEventListener('click', e => { const b = e.target.closest('[data-gcd]'); if (b) gcdCall(b.dataset.gcd, { id: b.dataset.id }); });
+
+  // Learned matches
+  function renderRules(rules) {
+    $('btnClearRules').disabled = !rules.length;
+    $('rulesList').innerHTML = rules.length ? '<table class="cmp rules"><tr><th>Tab</th><th>File name pattern</th><th>Matched to</th><th></th></tr>' + rules.map(r =>
+      '<tr><td>' + esc((TABS[r.tab] || [0, r.tab])[1]) + '</td><td><code>' + esc(r.pattern) + '</code></td><td>' + esc(r.mapped) + '</td><td><button class="btn btn-sm btn-ghost" data-rule="' + r.id + '">Delete</button></td></tr>').join('') + '</table>'
+      : '<div class="hint">Nothing learned yet. Pick a different match or edit one by hand and it will show up here.</div>';
+  }
+  async function loadRules() { try { renderRules((await api('/api/learned')).rules); } catch {} }
+  $('rulesList').addEventListener('click', async e => { const b = e.target.closest('[data-rule]'); if (b) renderRules((await api('/api/learned/delete', { method: 'POST', body: { id: Number(b.dataset.rule) } })).rules); });
+  $('btnClearRules').addEventListener('click', async () => { if (confirm('Forget all learned matches?')) renderRules((await api('/api/learned/clear', { method: 'POST', body: {} })).rules); });
+
+  function editForm(it, c) {
+    return '<details class="edit-box"><summary>Edit match by hand</summary>' + (EDIT_FIELDS[it.tab] || []).map(f =>
+      '<label>' + f[0].toUpperCase() + f.slice(1) + '<input type="text" class="input" data-edit="' + f + '" value="' + esc(String(c[f] ?? (it.parsed && it.parsed[f]) ?? '')) + '" /></label>').join('') +
+      '<button class="btn btn-primary btn-sm" data-edit-save="' + esc(it.id) + '">Apply edit</button></details>';
+  }
+  $('previewBody').addEventListener('click', async e => {
+    const b = e.target.closest('[data-edit-save]');
+    if (!b) return;
+    const fields = {};
+    b.parentElement.querySelectorAll('[data-edit]').forEach(i => { fields[i.dataset.edit] = i.value; });
+    try {
+      const res = await api('/api/manual-edit', { method: 'POST', body: { itemId: b.dataset.editSave, fields } });
+      state.items = state.items.map(x => x.id === res.item.id ? res.item : x);
+      renderItems();
+      toast(res.rule ? 'Saved. Media Suite will remember this fix.' : 'Edit applied');
+    } catch (err) { toast(err.message); }
   });
 
   // Init

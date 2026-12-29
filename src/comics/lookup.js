@@ -47,6 +47,7 @@ function compactResponse(u,b) {
   return compact(b);
  }
  if(host==='metron.cloud') {
+  if(/\/api\/issue\/\d+\/$/.test(p))return {publisher:{name:pubName(b.publisher)}};
   const list=Array.isArray(b)?b:Array.isArray(b.results)?b.results:[];
   return {results:list.map(x=>{
    const o=pick(x,['id','name','series','year_began','year_end','volume','issue_count','cv_id','gcd_id','number','cover_date','store_date','title']);
@@ -171,9 +172,10 @@ function createLookup(fetchImpl=globalThis.fetch,options={}) {
  loadCache();
 
  async function pace(host) {
-  if(!paceMs)return;
+  const gap=Math.max(paceMs,Number(options.hostPace&&options.hostPace[host])||0);
+  if(!gap)return;
   const run=async()=>{
-   const wait=(last.get(host)||0)+paceMs-Date.now();
+   const wait=(last.get(host)||0)+gap-Date.now();
    if(wait>0)await sleep(wait);
    last.set(host,Date.now());
   };
@@ -207,7 +209,7 @@ function createLookup(fetchImpl=globalThis.fetch,options={}) {
     if((blocked.get(bucket)||0)>Date.now())throw blockedReasons.get(bucket)||rateError('Lookup source is temporarily unavailable.');
     if(isCV||isGCD||u.hostname==='metron.cloud')await pace(u.hostname);
     let r;
-    const headers={'User-Agent':'ComicRenamer/1.1.3 (Windows desktop comic metadata organizer)',Accept:'application/json'};
+    const headers={'User-Agent':'MediaSuite/1.0.2 (personal comic metadata organizer)',Accept:'application/json'};
     if(extra.headers)Object.assign(headers,extra.headers);
     try {r=await fetchImpl(u.toString(),{headers,signal:AbortSignal.timeout(isGCD?12000:9000)});}
     catch(e){
@@ -1071,7 +1073,29 @@ function createLookup(fetchImpl=globalThis.fetch,options={}) {
  }
  function end(){flush();notify=()=>{};cancelled=()=>false;}
  function resetMetron(){blocked.delete('metron.cloud');blockedReasons.delete('metron.cloud');}
- return {search,testKey,batchSearch,volumeDates,prepareSeries,flush,setPersistence,clearCache,begin,end,resetMetron,
+ // One filtered request instead of paging through a whole series (Metron allows 20 requests/minute).
+ async function metronSearch(meta,settings) {
+  const query=searchSeries(meta),num=numericIssue(meta),headers=metronHeaders(settings);
+  if(!query||!headers.Authorization)return [];
+  const b=await get('https://metron.cloud/api/issue/',{series_name:query,number:num||undefined},{headers});
+  const y=yearOf(meta);
+  const rows=(b.results||[]).filter(i=>i.series&&typeof i.series==='object'&&norm(i.series.name)===norm(query)&&(!num||issueKey(i.number)===issueKey(num))).map(i=>{
+   const date=chooseDate(i.cover_date,i.store_date,settings);
+   let score=95;
+   if(y&&date){const d=Math.abs(+date.slice(0,4)-y);score+=d===0?5:d<=1?0:-30;}
+   return {i,date,score};
+  }).filter(r=>r.score>=80).sort((a,b)=>b.score-a.score).slice(0,5);
+  const out=[];
+  for(const [idx,r] of rows.entries()) {
+   let publisher=C.normalizePublisher(pubName(r.i.publisher)||'');
+   if(!publisher&&idx===0) {
+    try{const d=await get('https://metron.cloud/api/issue/'+r.i.id+'/',{},{headers});publisher=C.normalizePublisher(pubName(d&&d.publisher)||'');}catch{}
+   }
+   out.push({source:'Metron',id:r.i.id,score:r.score,label:r.i.series.name+' #'+r.i.number,meta:{series:r.i.series.name,issue:String(r.i.number||meta.issue||''),publisher,date:r.date}});
+  }
+  return out;
+ }
+ return {comicVine,metronSearch,metronHeaders,search,testKey,batchSearch,volumeDates,prepareSeries,flush,setPersistence,clearCache,begin,end,resetMetron,
   cacheError:()=>cacheError};
 }
 function mergeOnline(meta,source,candidate) {

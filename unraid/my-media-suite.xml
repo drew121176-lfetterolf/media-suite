@@ -8,14 +8,15 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/drew121176-lfetterolf/media-suite</Support>
   <Project>https://github.com/drew121176-lfetterolf/media-suite</Project>
-  <Overview>All-in-One 5-Tab Unraid Media Suite for Movies, TV Series, Anime (American SxxExx), Music (AcoustID/MusicBrainz), and Comics (local 7.2 GB GCD SQLite + Comic Vine) with Top-5 Ollama Vision disambiguation, progressive Whisper-asr sampling, standalone bulk .cbr-to-.cbz converter, duplicate/quality comparator, and full Undo history.</Overview>
+  <Overview>All-in-One 6-Tab Unraid Media Suite for Movies, TV Series, Anime TV (American SxxExx), Anime Movies, Music (AcoustID/MusicBrainz), and Comics (local 7.2 GB GCD SQLite + Comic Vine + Metron) with Top-5 Ollama Vision disambiguation, progressive Whisper-asr sampling, standalone bulk .cbr-to-.cbz converter, duplicate/quality comparator, and full Undo history.</Overview>
   <Category>MediaApp:Other Tools:</Category>
   <WebUI>http://[IP]:[PORT:8788]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/drew121176-lfetterolf/media-suite/main/unraid/my-media-suite.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/drew121176-lfetterolf/media-suite/main/icon.png</Icon>
   <Config Name="Web UI Port" Target="8788" Default="7888" Mode="tcp" Description="Host port for the Media Suite Web UI" Type="Port" Display="always" Required="true" Mask="false">7888</Config>
   <Config Name="Unified Media Root" Target="/media" Default="/mnt/user" Mode="rw" Description="Single shared /media mount so moves and hardlinks are instant across Movies, TV, Anime, Music, and Comics" Type="Path" Display="always" Required="true" Mask="false">/mnt/user</Config>
-  <Config Name="AppData Config" Target="/config" Default="/mnt/user/appdata/media-suite" Mode="rw" Description="Stores settings.json, persistent cache.db, Undo history, and optional local gcd.db" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/media-suite</Config>
+  <Config Name="AppData Config" Target="/config" Default="/mnt/user/appdata/media-suite" Mode="rw" Description="Stores settings.json, persistent cache.db, Undo history, learned matches, and the imported GCD database" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/media-suite</Config>
+  <Config Name="Docker Socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="rw" Description="Optional. Lets Media Suite start the Ollama and Whisper containers when it starts. The app only starts, stops, or checks the container names listed in Settings. Leave out to disable." Type="Path" Display="always" Required="false" Mask="false">/var/run/docker.sock</Config>
   <Config Name="Ollama URL" Target="OLLAMA_URL" Default="http://192.168.50.87:11434" Mode="" Description="Ollama API URL (always sends keep_alive: 0 for instant VRAM unload)" Type="Variable" Display="always" Required="false" Mask="false">http://192.168.50.87:11434</Config>
   <Config Name="Ollama Vision Model" Target="OLLAMA_MODEL" Default="qwen2.5vl:3b" Mode="" Description="Default Ollama vision model" Type="Variable" Display="always" Required="false" Mask="false">qwen2.5vl:3b</Config>
   <Config Name="Whisper ASR URL" Target="WHISPER_URL" Default="http://192.168.50.87:9000" Mode="" Description="Whisper-asr webservice URL" Type="Variable" Display="always" Required="false" Mask="false">http://192.168.50.87:9000</Config>

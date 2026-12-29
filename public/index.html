@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Media Suite — All-in-One 5-Tab Unraid Media Renamer</title>
+  <title>Media Suite — All-in-One 6-Tab Unraid Media Renamer</title>
   <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -12,8 +12,8 @@
     <div class="brand">
       <img src="/icon.png" alt="Media Suite" class="brand-icon" />
       <div>
-        <div class="brand-title">Media Suite <span class="ver">v1.0.1</span></div>
-        <div class="brand-sub">All-in-One Unraid 5-Tab Renamer &amp; Converter</div>
+        <div class="brand-title">Media Suite <span class="ver">v1.0.2</span></div>
+        <div class="brand-sub">All-in-One Unraid 6-Tab Renamer &amp; Converter</div>
       </div>
     </div>
 
@@ -35,12 +35,13 @@
   <nav class="tabbar" id="tabbar">
     <button class="tab active" data-tab="movies">Movies</button>
     <button class="tab" data-tab="tv">TV Series</button>
-    <button class="tab" data-tab="anime">Anime</button>
+    <button class="tab" data-tab="anime">Anime TV</button>
+    <button class="tab" data-tab="animeMovies">Anime Movies</button>
     <button class="tab" data-tab="music">Music</button>
     <button class="tab" data-tab="comics">Comics</button>
   </nav>
 
-  <!-- MAIN 5-TAB SCAN WORKSPACE -->
+  <!-- MAIN 6-TAB SCAN WORKSPACE -->
   <main class="workspace" id="mainWorkspace">
     <section class="toolbar">
       <div class="path-group">
@@ -145,7 +146,8 @@
         <select id="dupTab" class="input" style="width:150px">
           <option value="movies">Movies</option>
           <option value="tv">TV Series</option>
-          <option value="anime">Anime</option>
+          <option value="anime">Anime TV</option>
+          <option value="animeMovies">Anime Movies</option>
           <option value="music">Music</option>
           <option value="comics">Comics</option>
         </select>
@@ -180,27 +182,36 @@
           <h2>Settings &amp; Unraid Safeguards</h2>
           <p class="muted">All API key fields are plain text so you can visually verify what you pasted. Ollama always sends <code>keep_alive: 0</code>.</p>
         </div>
-        <button class="btn btn-ghost" data-close-view>Back to Tabs</button>
+        <div class="inline"><button class="btn btn-secondary" id="btnTestAll">Test All</button><button class="btn btn-primary" data-save>Save Settings</button><button class="btn btn-ghost" data-close-view>Back to Tabs</button></div>
       </div>
       <div class="settings-grid">
         <div class="settings-box">
           <h3>AI Services (Sequential 1-at-a-Time GPU Queue)</h3>
           <label>Ollama URL <input type="text" id="setOllamaUrl" class="input" /></label>
-          <label>Ollama Vision Model <input type="text" id="setOllamaModel" class="input" /></label>
-          <label>Whisper-asr URL <input type="text" id="setWhisperUrl" class="input" /></label>
+          <div class="field"><label for="setOllamaModel">Ollama Vision Model</label><div class="inline"><input type="text" id="setOllamaModel" class="input" placeholder="" /><button class="btn btn-secondary" data-test="ollama">Test</button></div><div class="test-result" id="res-ollama"></div></div>
+          <div class="field"><label for="setWhisperUrl">Whisper-asr URL</label><div class="inline"><input type="text" id="setWhisperUrl" class="input" placeholder="" /><button class="btn btn-secondary" data-test="whisper">Test</button></div><div class="test-result" id="res-whisper"></div></div>
           <label>Ollama Context Size (num_ctx, optional) <input type="text" id="setOllamaNumCtx" class="input" placeholder="Leave blank to use Ollama's default" /></label>
+          <h3 style="margin-top:8px">Start Ollama &amp; Whisper Automatically</h3>
+          <label class="toggle"><input type="checkbox" id="setDockerStart" /> Start Ollama and Whisper when Media Suite starts</label>
+          <label class="toggle"><input type="checkbox" id="setDockerStop" /> Stop them when Media Suite stops</label>
+          <label>Container names Media Suite may control <input type="text" id="setDockerNames" class="input" placeholder="ollama, Whisper-asr" /></label>
+          <div class="hint" id="dockerMsg"></div>
         </div>
         <div class="settings-box">
           <h3>Metadata API Keys (Plain Text)</h3>
-          <label>TMDB API Key <input type="text" id="setKeyTmdb" class="input" placeholder="Paste TMDB key" /></label>
-          <label>TVDB API Key <input type="text" id="setKeyTvdb" class="input" placeholder="Optional TVDB key" /></label>
-          <label>AcoustID API Key <input type="text" id="setKeyAcoustid" class="input" placeholder="Paste AcoustID key" /></label>
-          <label>Comic Vine API Key <input type="text" id="setKeyComicvine" class="input" placeholder="Paste Comic Vine key" /></label>
+          <div class="field"><label for="setKeyTmdb">TMDB API Key</label><div class="inline"><input type="text" id="setKeyTmdb" class="input" placeholder="Paste TMDB key" /><button class="btn btn-secondary" data-test="tmdb">Test</button></div><div class="test-result" id="res-tmdb"></div></div>
+          <label>TVDB API Key (Optional, not required) <input type="text" id="setKeyTvdb" class="input" placeholder="Optional, not required" /></label>
+          <div class="field"><label for="setKeyAcoustid">AcoustID API Key</label><div class="inline"><input type="text" id="setKeyAcoustid" class="input" placeholder="Paste AcoustID key" /><button class="btn btn-secondary" data-test="acoustid">Test</button></div><div class="test-result" id="res-acoustid"></div></div>
+          <div class="field"><label for="setKeyComicvine">Comic Vine API Key</label><div class="inline"><input type="text" id="setKeyComicvine" class="input" placeholder="Paste Comic Vine key" /><button class="btn btn-secondary" data-test="comicvine">Test</button></div><div class="test-result" id="res-comicvine"></div></div>
+          <label>Metron Username <input type="text" id="setMetronUser" class="input" placeholder="Metron username" autocomplete="off" /></label>
+          <div class="field"><label for="setMetronPass">Metron Password (Plain Text)</label><div class="inline"><input type="text" id="setMetronPass" class="input" placeholder="Metron password" /><button class="btn btn-secondary" data-test="metron">Test</button></div><div class="test-result" id="res-metron"></div></div>
+          <label class="toggle"><input type="checkbox" id="setFreeLookups" /> Use free AniList and TVmaze lookups (no key needed)</label>
+          <label>Anime Title Language <select id="setAnimeLang" class="input"><option value="english">English when available</option><option value="romaji">Romaji (Japanese in English letters)</option></select></label>
         </div>
         <div class="settings-box">
           <h3>Plex Auto-Refresh &amp; Quiet-Hours</h3>
           <label>Plex URL <input type="text" id="setPlexUrl" class="input" placeholder="http://192.168.50.87:32400" /></label>
-          <label>Plex Token (Plain Text) <input type="text" id="setPlexToken" class="input" placeholder="Optional Plex Token" /></label>
+          <div class="field"><label for="setPlexToken">Plex Token (Plain Text)</label><div class="inline"><input type="text" id="setPlexToken" class="input" placeholder="Optional Plex Token" /><button class="btn btn-secondary" data-test="plex">Test</button></div><div class="test-result" id="res-plex"></div></div>
           <label class="toggle"><input type="checkbox" id="setPlexVramGuard" /> Pause AI if Plex is transcoding (5 GB VRAM Guard)</label>
           <label class="toggle"><input type="checkbox" id="setQuietEnabled" /> Enable Plex Quiet-Hours</label>
           <div class="row-2">
@@ -219,21 +230,45 @@
           <label class="toggle"><input type="checkbox" id="setCleanEmpty" /> Remove empty folders after move</label>
           <label class="toggle"><input type="checkbox" id="setCleanJunk" /> Remove junk files (Thumbs.db, .DS_Store, sample.mkv)</label>
           <label class="toggle"><input type="checkbox" id="setWriteComicInfo" /> Write ComicInfo.xml into .cbz on rename</label>
+          <div id="gcdPanel" class="gcd-panel">
+            <h3 style="margin-top:10px">Import GCD Database</h3>
+            <div id="gcdCurrent" class="hint">Current: …</div>
+            <div class="inline"><button class="btn btn-secondary" id="btnGcdBrowse">Browse for .db or .zip</button></div>
+            <div id="gcdBody"></div>
+          </div>
         </div>
       </div>
-      <div class="settings-box" style="margin-top:14px">
+      <div class="settings-box" style="margin-top:14px" id="learnedSection">
+        <div class="inline" style="justify-content:space-between"><h3>Learned Matches</h3><button class="btn btn-secondary btn-sm" id="btnClearRules">Clear All</button></div>
+        <label class="toggle"><input type="checkbox" id="setLearn" /> Remember my fixes and reuse them on future scans</label>
+        <div id="rulesList"></div>
+      </div>
+      <div class="settings-box" style="margin-top:14px" id="tplSection">
         <h3>FileBot-Style Naming Templates &amp; Destinations</h3>
-        <div class="row-2">
-          <label>Movies Destination <input type="text" id="setDestMovies" class="input" /></label>
-          <label>Movies Template <input type="text" id="setTplMovies" class="input" /></label>
-          <label>TV Destination <input type="text" id="setDestTv" class="input" /></label>
-          <label>TV Template <input type="text" id="setTplTv" class="input" /></label>
-          <label>Anime Destination <input type="text" id="setDestAnime" class="input" /></label>
-          <label>Anime Template <input type="text" id="setTplAnime" class="input" /></label>
-          <label>Music Destination <input type="text" id="setDestMusic" class="input" /></label>
-          <label>Music Template <input type="text" id="setTplMusic" class="input" /></label>
-          <label>Comics Destination <input type="text" id="setDestComics" class="input" /></label>
-          <label>Comics Template <input type="text" id="setTplComics" class="input" /></label>
+        <div class="hint">Use <strong>Browse</strong> to pick a folder and <strong>Key</strong> to see every token you can use. The green line shows an example of the result.</div>
+        <div class="tpl-row" data-tpl="movies">
+          <div class="field"><label for="setDestMovies">Movies Destination</label><div class="inline"><input type="text" id="setDestMovies" class="input" data-dest="movies" /><button class="btn btn-secondary" data-browse="movies">Browse</button></div><div class="tpl-preview" id="dprev-movies"></div></div>
+          <div class="field"><label for="setTplMovies">Movies Template</label><div class="inline"><input type="text" id="setTplMovies" class="input" data-template="movies" /><button class="btn btn-secondary" data-key="movies">Key</button></div><div class="tpl-preview" id="tprev-movies"></div><div class="token-key hidden" id="key-movies"></div></div>
+        </div>
+        <div class="tpl-row" data-tpl="tv">
+          <div class="field"><label for="setDestTv">TV Series Destination</label><div class="inline"><input type="text" id="setDestTv" class="input" data-dest="tv" /><button class="btn btn-secondary" data-browse="tv">Browse</button></div><div class="tpl-preview" id="dprev-tv"></div></div>
+          <div class="field"><label for="setTplTv">TV Series Template</label><div class="inline"><input type="text" id="setTplTv" class="input" data-template="tv" /><button class="btn btn-secondary" data-key="tv">Key</button></div><div class="tpl-preview" id="tprev-tv"></div><div class="token-key hidden" id="key-tv"></div></div>
+        </div>
+        <div class="tpl-row" data-tpl="anime">
+          <div class="field"><label for="setDestAnime">Anime TV Destination</label><div class="inline"><input type="text" id="setDestAnime" class="input" data-dest="anime" /><button class="btn btn-secondary" data-browse="anime">Browse</button></div><div class="tpl-preview" id="dprev-anime"></div></div>
+          <div class="field"><label for="setTplAnime">Anime TV Template</label><div class="inline"><input type="text" id="setTplAnime" class="input" data-template="anime" /><button class="btn btn-secondary" data-key="anime">Key</button></div><div class="tpl-preview" id="tprev-anime"></div><div class="token-key hidden" id="key-anime"></div></div>
+        </div>
+        <div class="tpl-row" data-tpl="animeMovies">
+          <div class="field"><label for="setDestAnimeMovies">Anime Movies Destination</label><div class="inline"><input type="text" id="setDestAnimeMovies" class="input" data-dest="animeMovies" /><button class="btn btn-secondary" data-browse="animeMovies">Browse</button></div><div class="tpl-preview" id="dprev-animeMovies"></div></div>
+          <div class="field"><label for="setTplAnimeMovies">Anime Movies Template</label><div class="inline"><input type="text" id="setTplAnimeMovies" class="input" data-template="animeMovies" /><button class="btn btn-secondary" data-key="animeMovies">Key</button></div><div class="tpl-preview" id="tprev-animeMovies"></div><div class="token-key hidden" id="key-animeMovies"></div></div>
+        </div>
+        <div class="tpl-row" data-tpl="music">
+          <div class="field"><label for="setDestMusic">Music Destination</label><div class="inline"><input type="text" id="setDestMusic" class="input" data-dest="music" /><button class="btn btn-secondary" data-browse="music">Browse</button></div><div class="tpl-preview" id="dprev-music"></div></div>
+          <div class="field"><label for="setTplMusic">Music Template</label><div class="inline"><input type="text" id="setTplMusic" class="input" data-template="music" /><button class="btn btn-secondary" data-key="music">Key</button></div><div class="tpl-preview" id="tprev-music"></div><div class="token-key hidden" id="key-music"></div></div>
+        </div>
+        <div class="tpl-row" data-tpl="comics">
+          <div class="field"><label for="setDestComics">Comics Destination</label><div class="inline"><input type="text" id="setDestComics" class="input" data-dest="comics" /><button class="btn btn-secondary" data-browse="comics">Browse</button></div><div class="tpl-preview" id="dprev-comics"></div></div>
+          <div class="field"><label for="setTplComics">Comics Template</label><div class="inline"><input type="text" id="setTplComics" class="input" data-template="comics" /><button class="btn btn-secondary" data-key="comics">Key</button></div><div class="tpl-preview" id="tprev-comics"></div><div class="token-key hidden" id="key-comics"></div></div>
         </div>
       </div>
       <div style="margin-top:16px; display:flex; gap:10px; justify-content:flex-end;">
@@ -251,13 +286,16 @@
   <div class="modal hidden" id="browseModal">
     <div class="modal-card">
       <div class="panel-head">
-        <h3>Browse Folders</h3>
+        <h3 id="browseTitle">Browse Folders</h3>
         <button class="btn btn-ghost" id="btnCloseBrowse">Close</button>
       </div>
-      <div id="browseCurrent" class="muted" style="margin-bottom:8px"></div>
+      <div class="inline" style="margin-bottom:10px"><button class="btn btn-secondary" id="btnBrowseUp" title="Up one folder">&larr; Up</button><div id="browseCurrent" class="browse-current"></div></div>
       <div id="browseList" class="browse-list"></div>
-      <div style="margin-top:12px; display:flex; justify-content:flex-end; gap:8px;">
-        <button class="btn btn-primary" id="btnSelectBrowse">Use This Folder</button>
+      <div class="inline hidden" id="newFolderRow" style="margin-top:10px"><input type="text" id="newFolderName" class="input" placeholder="New folder name" /><button class="btn btn-primary" id="btnCreateFolder">Create</button></div>
+      <div id="browseErr" class="test-result bad"></div>
+      <div style="margin-top:12px; display:flex; justify-content:space-between; gap:8px;">
+        <button class="btn btn-secondary" id="btnNewFolder">+ New folder</button>
+        <button class="btn btn-primary" id="btnSelectBrowse">Select this folder</button>
       </div>
     </div>
   </div>
