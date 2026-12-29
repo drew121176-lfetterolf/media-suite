@@ -28,6 +28,12 @@ test('v1.0.1: video frames for Ollama are scaled so the longest side is <= 640 p
   assert.match(vf, /min\(640,ih\)/);
   assert.equal(args[args.indexOf('-frames:v') + 1], '1');
 
+  // GitHub-hosted runners have no ffmpeg; the container image does. Always check the
+  // ffmpeg arguments above, and verify real output sizes wherever ffmpeg is installed.
+  let haveFfmpeg = true;
+  try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); } catch { haveFfmpeg = false; }
+  if (!haveFfmpeg) return;
+
   const dir = makeTempDir('ms-frames-test-');
   try {
     for (const [size, expect] of [['1920x1080', [640, 360]], ['1080x1920', [360, 640]], ['480x320', [480, 320]]]) {
