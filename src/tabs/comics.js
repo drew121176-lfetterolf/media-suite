@@ -8,7 +8,7 @@ const Archive = require('../comics/archive');
 const GcdLocal = require('../comics/gcd-local');
 const Lookup = require('../comics/lookup');
 const ComicInfoWriter = require('../comics/comicinfo-writer');
-const { runExec } = require('../core/media-probe');
+const { runExec, downscaleImageBuffer, COVER_MAX_LONG_SIDE } = require('../core/media-probe');
 const { renderTemplate } = require('../core/file-ops');
 
 const COMIC_EXT = /\.(cbz|cbr|cb7|pdf)$/i;
@@ -281,7 +281,9 @@ class ComicScanner {
       if (typeof Archive.extractCover === 'function') {
         const cov = await Archive.extractCover(item.srcPath);
         if (cov && cov.buffer) {
-          coverB64 = [cov.buffer.toString('base64')];
+          // Send a small copy (longest side <= 768 px) so the vision request fits Ollama's context.
+          const small = await downscaleImageBuffer(cov.buffer, COVER_MAX_LONG_SIDE);
+          coverB64 = small ? [small.toString('base64')] : [];
           indiciaText = await ocrIndiciaBuffer(cov.buffer);
         }
       }

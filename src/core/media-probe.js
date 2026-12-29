@@ -113,14 +113,49 @@ async function probeMedia(filePath) {
   }
 }
 
-async function extractVideoFrames(filePath, timestampsSec = [60]) {
+// Longest side (px) for frames sent to Ollama vision. Qwen2.5-VL spends one token per
+// 28x28 px block, so a 1920x1080 frame costs ~2,700 tokens and two of them overflow
+// Ollama's default 4,096-token context (HTTP 400). At 640 px a 16:9 frame is ~300 tokens.
+const FRAME_MAX_LONG_SIDE = 640;
+const COVER_MAX_LONG_SIDE = 768;
+
+function longSideScaleFilter(maxLongSide = FRAME_MAX_LONG_SIDE) {
+  const n = Math.max(64, Math.floor(Number(maxLongSide) || FRAME_MAX_LONG_SIDE));
+  return `scale='if(gt(iw,ih),min(${n},iw),-2)':'if(gt(iw,ih),-2,min(${n},ih))'`;
+}
+
+function buildFrameExtractArgs(filePath, sec, outPath, maxLongSide = FRAME_MAX_LONG_SIDE) {
+  return ['-y', '-ss', String(Math.max(0, Math.floor(sec))), '-i', filePath, '-frames:v', '1',
+    '-vf', longSideScaleFilter(maxLongSide), '-q:v', '5', outPath];
+}
+
+// Shrink an image buffer (e.g. a comic cover) so its longest side is <= maxLongSide.
+// Returns a JPEG buffer, or null if ffmpeg could not decode/resize it.
+async function downscaleImageBuffer(buf, maxLongSide = COVER_MAX_LONG_SIDE) {
+  if (!buf || !buf.length) return null;
+  return new Promise((resolve) => {
+    const child = execFile('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-i', 'pipe:0',
+      '-vf', longSideScaleFilter(maxLongSide), '-frames:v', '1', '-q:v', '4',
+      '-f', 'image2pipe', '-vcodec', 'mjpeg', 'pipe:1'
+    ], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024, timeout: 15000 }, (err, stdout) => {
+      resolve(!err && stdout && stdout.length ? stdout : null);
+    });
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(buf);
+    }
+  });
+}
+
+async function extractVideoFrames(filePath, timestampsSec = [60], { maxLongSide = FRAME_MAX_LONG_SIDE } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-frames-'));
   const frames = [];
   try {
     for (let i = 0; i < timestampsSec.length; i++) {
       const outPath = path.join(tmpDir, `frame-${i}.jpg`);
       const sec = Math.max(0, Math.floor(timestampsSec[i]));
-      const res = await runExec('ffmpeg', ['-y', '-ss', String(sec), '-i', filePath, '-frames:v', '1', '-q:v', '5', outPath], { timeout: 15000 });
+      const res = await runExec('ffmpeg', buildFrameExtractArgs(filePath, sec, outPath, maxLongSide), { timeout: 15000 });
       if (res.ok && fs.existsSync(outPath)) {
         frames.push(fs.readFileSync(outPath).toString('base64'));
       }
@@ -182,6 +217,11 @@ module.exports = {
   runExec,
   probeMedia,
   extractVideoFrames,
+  buildFrameExtractArgs,
+  longSideScaleFilter,
+  downscaleImageBuffer,
+  FRAME_MAX_LONG_SIDE,
+  COVER_MAX_LONG_SIDE,
   extractAudioWindow,
   runFpcalc,
   writeAudioTags,

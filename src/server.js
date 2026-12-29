@@ -100,14 +100,14 @@ function createApp(opts = {}) {
       }
 
       if (req.method === 'GET' && pathname === '/api/health') {
-        return sendJson(res, 200, { ok: true, version: '1.0.0', mediaRoot, configDir });
+        return sendJson(res, 200, { ok: true, version: '1.0.1', mediaRoot, configDir });
       }
 
       if (req.method === 'GET' && pathname === '/api/status') {
         const settings = config.get();
         const conn = opts.skipConnectivity ? { ollama: { ok: false, url: settings.ollamaUrl, model: settings.ollamaModel }, whisper: { ok: false, url: settings.whisperUrl } } : await checkConnectivity(settings, fetchFn);
         return sendJson(res, 200, {
-          version: '1.0.0',
+          version: '1.0.1',
           gpuQueue: gpuQueue.status(settings),
           connectivity: conn,
           gcd: comicScanner.getGcdStats()
@@ -359,7 +359,7 @@ if (require.main === module) {
   const HOST = process.env.HOST || '0.0.0.0';
   const app = createApp();
   app.server.listen(PORT, HOST, () => {
-    console.log(`[Media Suite v1.0.0] Listening on http://${HOST}:${PORT}`);
+    console.log(`[Media Suite v1.0.1] Listening on http://${HOST}:${PORT}`);
   });
 }
 

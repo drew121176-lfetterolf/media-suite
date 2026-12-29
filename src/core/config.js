@@ -5,6 +5,7 @@ const path = require('path');
 const DEFAULT_SETTINGS = {
   ollamaUrl: process.env.OLLAMA_URL || 'http://192.168.50.87:11434',
   ollamaModel: process.env.OLLAMA_MODEL || 'qwen2.5vl:3b',
+  ollamaNumCtx: process.env.OLLAMA_NUM_CTX || '', // optional; empty = don't send options.num_ctx
   whisperUrl: process.env.WHISPER_URL || 'http://192.168.50.87:9000',
   apiKeys: {
     tmdb: '',

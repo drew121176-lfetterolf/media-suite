@@ -72,6 +72,7 @@
     $('setOllamaUrl').value = s.ollamaUrl || '';
     $('setOllamaModel').value = s.ollamaModel || 'qwen2.5vl:3b';
     $('setWhisperUrl').value = s.whisperUrl || '';
+    if ($('setOllamaNumCtx')) $('setOllamaNumCtx').value = s.ollamaNumCtx || '';
     $('setKeyTmdb').value = (s.apiKeys && s.apiKeys.tmdb) || '';
     $('setKeyTvdb').value = (s.apiKeys && s.apiKeys.tvdb) || '';
     $('setKeyAcoustid').value = (s.apiKeys && s.apiKeys.acoustid) || '';
@@ -422,6 +423,7 @@
       ollamaUrl: $('setOllamaUrl').value.trim(),
       ollamaModel: $('setOllamaModel').value.trim(),
       whisperUrl: $('setWhisperUrl').value.trim(),
+      ollamaNumCtx: $('setOllamaNumCtx') ? $('setOllamaNumCtx').value.trim() : '',
       apiKeys: {
         tmdb: $('setKeyTmdb').value.trim(),
         tvdb: $('setKeyTvdb').value.trim(),

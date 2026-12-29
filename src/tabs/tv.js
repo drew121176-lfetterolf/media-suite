@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
 const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { splitSeasonMarker } = require('../core/season-marker');
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|webm)$/i;
 
@@ -45,7 +46,28 @@ function parseTvFilename(filePath) {
   const year = yearMatch ? yearMatch[1] : '';
   series = series.replace(/\(?((?:19|20)\d{2})\)?/, '').replace(/[\[\]()]/g, ' ').replace(/\s+/g, ' ').trim() || stem;
 
-  return { series, year, season, episode, episodeEnd, epTitle, hasExplicitEpisode: !!seMatch, isSpecial, ext };
+  // Season markers in the title ("2nd Season", "Season 2", "II", "第2期", ...).
+  // An explicit SxxExx / 1x02 season always wins; the marker is still removed from the title.
+  let hasExplicitEpisode = !!seMatch;
+  const dashEp = !seMatch ? series.match(/^(.*?)\s+-\s+(\d{1,3})(?:v\d)?$/) : null;
+  const sm = splitSeasonMarker(dashEp ? dashEp[1] : series);
+  if (sm.marker && sm.series) {
+    series = sm.series;
+    if (!seMatch && sm.season !== null && !isSpecial) {
+      season = sm.season;
+      if (dashEp) {
+        episode = Number(dashEp[2]);
+        hasExplicitEpisode = true;
+      }
+    } else if (!seMatch && dashEp && sm.marker) {
+      // "Part 2" / "2nd Cour" name the same season: keep the season, take the episode number
+      series = sm.series;
+      episode = Number(dashEp[2]);
+      hasExplicitEpisode = true;
+    }
+  }
+
+  return { series, year, season, episode, episodeEnd, epTitle, hasExplicitEpisode, isSpecial, ext };
 }
 
 async function searchTmdbTv(series, year, settings, cache, fetchFn = fetch) {

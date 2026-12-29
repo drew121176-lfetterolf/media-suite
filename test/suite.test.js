@@ -239,7 +239,7 @@ test('End-to-End HTTP API: all 5 tabs, Top-5 Override, Sidecars, Move + Cleanup 
     // 1. Health, status, and icon.png
     const health = await (await fetch(base + '/api/health')).json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '1.0.0');
+    assert.equal(health.version, '1.0.1');
 
     const iconRes = await fetch(base + '/icon.png');
     assert.equal(iconRes.status, 200);

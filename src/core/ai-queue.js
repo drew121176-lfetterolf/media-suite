@@ -89,6 +89,43 @@ async function checkConnectivity(settings, fetchFn = fetch) {
   return out;
 }
 
+// Read a non-2xx response body and pull out the service's own error text (trimmed).
+async function readErrorDetail(res, maxLen = 200) {
+  let text = '';
+  try {
+    text = typeof res.text === 'function' ? await res.text() : '';
+  } catch {
+    text = '';
+  }
+  let detail = String(text || '');
+  try {
+    const j = JSON.parse(detail);
+    if (j && typeof j === 'object') {
+      const e = j.error ?? j.detail ?? j.message;
+      if (typeof e === 'string') detail = e;
+      else if (e && typeof e.message === 'string') detail = e.message;
+      else if (e !== undefined) detail = JSON.stringify(e);
+    }
+  } catch {}
+  detail = detail.replace(/\s+/g, ' ').trim();
+  return detail.length > maxLen ? detail.slice(0, maxLen - 1) + '…' : detail;
+}
+
+async function httpError(service, res) {
+  const detail = await readErrorDetail(res);
+  return new Error(service + ' HTTP ' + res.status + (detail ? ': ' + detail : ''));
+}
+
+// Optional context window override. Empty / invalid = don't send (Ollama uses its own default).
+function resolveNumCtx(settings) {
+  const raw = settings && settings.ollamaNumCtx;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const n = Number(String(raw).trim());
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+const MAX_OLLAMA_IMAGES = 2;
+
 class AiClient {
   constructor(gpuQueue, fetchFn = fetch) {
     this.queue = gpuQueue || new GpuQueue();
@@ -117,14 +154,17 @@ class AiClient {
         keep_alive: 0
       };
       if (system) body.system = system;
-      if (images && images.length) body.images = images;
+      const imgs = (images || []).filter(Boolean).slice(0, MAX_OLLAMA_IMAGES);
+      if (imgs.length) body.images = imgs;
+      const numCtx = resolveNumCtx(settings);
+      if (numCtx) body.options = { ...(body.options || {}), num_ctx: numCtx };
       const res = await this.fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(60000)
       });
-      if (!res.ok) throw new Error('Ollama HTTP ' + res.status);
+      if (!res.ok) throw await httpError('Ollama', res);
       const data = await res.json();
       return String(data.response || '').trim();
     });
@@ -144,7 +184,7 @@ class AiClient {
         body: form,
         signal: AbortSignal.timeout(90000)
       });
-      if (!res.ok) throw new Error('Whisper HTTP ' + res.status);
+      if (!res.ok) throw await httpError('Whisper', res);
       const text = await res.text();
       try {
         const json = JSON.parse(text);
@@ -198,4 +238,4 @@ class AiClient {
   }
 }
 
-module.exports = { GpuQueue, AiClient, isQuietHours, checkPlexTranscoding, checkConnectivity };
+module.exports = { GpuQueue, AiClient, isQuietHours, checkPlexTranscoding, checkConnectivity, readErrorDetail, resolveNumCtx, MAX_OLLAMA_IMAGES };

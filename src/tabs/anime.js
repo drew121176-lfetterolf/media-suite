@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
 const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { splitSeasonMarker } = require('../core/season-marker');
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|webm)$/i;
 
@@ -67,7 +68,21 @@ function parseAnimeFilename(filePath) {
   const subInName = /\b(eng(?:lish)?[\s._-]?sub|subbed)\b/i.test(cleaned);
 
   series = series.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim() || stem;
-  return { series, year: '', season, episode, episodeEnd, absoluteEpisode, epTitle, hasExplicit, dualInName, dubInName, subInName, ext };
+
+  // Season markers in the title ("2nd Season", "Season 2", "II", "第2期", ...)
+  let seasonFromTitle = false;
+  const sm = splitSeasonMarker(series);
+  if (sm.marker && sm.series) {
+    series = sm.series;
+    if (sm.season !== null && !seMatch) {
+      // The title names the season, so a trailing "- 09" is that season's episode 9,
+      // not absolute episode 9 of the whole franchise.
+      season = sm.season;
+      seasonFromTitle = true;
+      absoluteEpisode = null;
+    }
+  }
+  return { series, year: '', season, episode, episodeEnd, absoluteEpisode, seasonFromTitle, epTitle, hasExplicit, dualInName, dubInName, subInName, ext };
 }
 
 function buildAnimeDest(candidate, parsed, probe, settings) {

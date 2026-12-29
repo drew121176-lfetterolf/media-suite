@@ -1,6 +1,6 @@
 {
   "name": "media-suite-docker",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "All-in-One 5-Tab Media Suite (Movies, TV, Anime, Music, Comics) + Bulk CBR-to-CBZ Converter for Unraid",
   "private": true,
   "main": "src/server.js",
