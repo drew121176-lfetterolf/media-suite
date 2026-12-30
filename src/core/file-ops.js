@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { compareQuality } = require('./quality');
 const { normalizeHdr } = require('./media-probe');
+const { normalizeTransferMode } = require('./transfer-mode');
 
 const SIDECAR_EXTS = new Set(['.srt', '.ass', '.ssa', '.sub', '.idx', '.vtt', '.nfo', '.jpg', '.jpeg', '.png', '.webp']);
 
@@ -146,6 +147,7 @@ function sha256File(filePath) {
 /**
  * Safe MOVE: copy to temp file -> verify size AND SHA-256 checksum -> atomic rename -> delete source.
  * Keeps original untouched and removes temp file if ANY step fails.
+ * keepSource is used for the verified-copy fallback of Hardlink mode.
  */
 function safeMoveFile(src, dest, opts = {}) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -168,28 +170,122 @@ function safeMoveFile(src, dest, opts = {}) {
     }
 
     fs.renameSync(tmpDest, dest);
-    fs.unlinkSync(src);
-    return { changed: true, actualMode: 'move', size: srcStat.size, sha256: srcHash };
+    if (!opts.keepSource) fs.unlinkSync(src);
+    return { changed: true, actualMode: opts.keepSource ? 'copy' : 'move', size: srcStat.size, sha256: srcHash };
   } catch (err) {
     try { if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest); } catch {}
     throw err;
   }
 }
 
+function shareLocation(p, roots) {
+  const abs = path.resolve(p);
+  let best = null;
+  for (const root of roots) {
+    const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+    if (abs === root || abs.startsWith(prefix)) {
+      if (!best || root.length > best.root.length) {
+        const rest = abs === root ? '' : abs.slice(prefix.length);
+        best = { root, share: rest.split(path.sep)[0] || '' };
+      }
+    }
+  }
+  return best;
+}
+
+function realParentPath(p) {
+  const abs = path.resolve(p);
+  try { return path.join(fs.realpathSync(path.dirname(abs)), path.basename(abs)); }
+  catch { return abs; }
+}
+
+// Unraid combines separate shares under /media, so a successful rename there
+// does not necessarily mean both files are on the same physical drive.
+function crossesStorageBoundary(src, dest, opts = {}) {
+  const roots = new Set(['/media', '/mnt/user']);
+  const configured = opts.mediaRoot || process.env.MEDIA_ROOT;
+  if (configured) {
+    roots.add(path.resolve(configured));
+    try { roots.add(fs.realpathSync(configured)); } catch {}
+  }
+  const pairs = [
+    [path.resolve(src), path.resolve(dest)],
+    [realParentPath(src), realParentPath(dest)]
+  ];
+  for (const [a, b] of pairs) {
+    const la = shareLocation(a, roots);
+    const lb = shareLocation(b, roots);
+    if (la || lb) {
+      if (!la || !lb) return true;
+      // /mnt/user and /media are aliases for the same Unraid user shares.
+      const ra = la.root === '/mnt/user' ? '/media' : la.root;
+      const rb = lb.root === '/mnt/user' ? '/media' : lb.root;
+      if (ra !== rb || la.share !== lb.share) return true;
+    }
+  }
+  try {
+    if (fs.lstatSync(src).dev !== fs.statSync(path.dirname(dest)).dev) return true;
+  } catch {}
+  return false;
+}
+
 function moveOrLink(src, dest, mode = 'move', opts = {}) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   if (path.resolve(src) === path.resolve(dest)) return { changed: false };
-  if (mode === 'hardlink') {
-    if (fs.existsSync(dest)) fs.unlinkSync(dest);
+  const selected = normalizeTransferMode(mode);
+  const cross = selected === 'move' ? false : crossesStorageBoundary(src, dest, opts);
+
+  if (selected === 'hardlink') {
+    if (!cross) {
+      let linked = false;
+      if (!fs.existsSync(dest)) {
+        try {
+          fs.linkSync(src, dest);
+          linked = true;
+        } catch {}
+      } else {
+        // Replace an existing destination only after the new hardlink exists.
+        const tmp = dest + '.ms-tmp-' + crypto.randomBytes(4).toString('hex');
+        try {
+          fs.linkSync(src, tmp);
+          fs.renameSync(tmp, dest);
+          linked = true;
+        } catch {} finally {
+          try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+        }
+      }
+      if (linked) return { changed: true, actualMode: 'hardlink' };
+    }
+    return safeMoveFile(src, dest, { ...opts, keepSource: true });
+  }
+
+  if (selected === 'atomic') {
+    if (cross) {
+      return { ...safeMoveFile(src, dest, opts), fallback: true, fallbackReason: 'different-shares-or-devices' };
+    }
     try {
-      fs.linkSync(src, dest);
-      return { changed: true, actualMode: 'hardlink' };
-    } catch {
-      fs.copyFileSync(src, dest);
-      return { changed: true, actualMode: 'copy' };
+      fs.renameSync(src, dest);
+      return { changed: true, actualMode: 'atomic' };
+    } catch (err) {
+      if (err.code !== 'EXDEV') throw err;
+      return { ...safeMoveFile(src, dest, opts), fallback: true, fallbackReason: 'EXDEV' };
     }
   }
   return safeMoveFile(src, dest, opts);
+}
+
+// Recycling must free the library destination before the incoming upgrade is placed there.
+function recycleFile(src, dest, mode, opts = {}) {
+  const res = moveOrLink(src, dest, mode, opts);
+  if (res.changed && (res.actualMode === 'hardlink' || res.actualMode === 'copy')) {
+    try {
+      fs.unlinkSync(src);
+    } catch (err) {
+      try { fs.unlinkSync(dest); } catch {}
+      throw err;
+    }
+  }
+  return res;
 }
 
 function cleanupFolder(dirPath, stopAtRoot, { cleanupEmpty = true, cleanupJunk = true, junkFilenames = [] } = {}) {
@@ -237,8 +333,9 @@ function uniquePath(filePath) {
   return path.join(dir, `${stem}-${Date.now()}${ext}`);
 }
 
-function applyRenamePlan(items, settings, cache, tab, stopRoot) {
-  const mode = settings.mode === 'hardlink' ? 'hardlink' : 'move';
+function applyRenamePlan(items, settings, cache, tab, stopRoot, transferOpts = {}) {
+  const mode = normalizeTransferMode(settings && settings.mode);
+  const moveOpts = { mediaRoot: transferOpts.mediaRoot };
   const qp = (settings && settings.qualityProtection) || { enabled: false };
   const batchId = 'batch-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex');
   const operations = [];
@@ -253,9 +350,11 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
       errors.push({ srcPath: item.srcPath, error: 'Source file not found' });
       continue;
     }
+    let recycledExisting = null;
+    let upgradeEntry = null;
+    let mainTransferred = false;
     try {
       let targetDest = item.destPath;
-      let recycledExisting = null;
       let qualityOutcome = null;
 
       // Quality protection when destination already exists
@@ -268,7 +367,7 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
         if (cmp.decision === 'reject') {
           const holdDir = qp.holdingDir || '/media/Video Editing/Needs To Be Edited/_Holding';
           const holdDest = uniquePath(path.join(holdDir, path.basename(item.srcPath)));
-          const res = moveOrLink(item.srcPath, holdDest, mode);
+          const res = moveOrLink(item.srcPath, holdDest, mode, moveOpts);
           if (res.changed) {
             touchedDirs.add(path.dirname(item.srcPath));
             operations.push({ srcPath: item.srcPath, destPath: holdDest, mode: res.actualMode, sidecars: [], status: 'held', qualityReason: cmp.reason });
@@ -279,24 +378,30 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
         if (cmp.decision === 'upgrade') {
           const recycleDir = qp.recycleDir || '/media/Video Editing/Needs To Be Edited/_Recycle';
           const recycleDest = uniquePath(path.join(recycleDir, path.basename(targetDest)));
-          safeMoveFile(targetDest, recycleDest);
-          recycledExisting = { originalPath: targetDest, recyclePath: recycleDest };
-          upgraded.push({ srcPath: item.srcPath, destPath: targetDest, recycledTo: recycleDest, reason: cmp.reason });
+          const recycled = recycleFile(targetDest, recycleDest, mode, moveOpts);
+          recycledExisting = { originalPath: targetDest, recyclePath: recycleDest, mode: recycled.actualMode };
+          upgradeEntry = { srcPath: item.srcPath, destPath: targetDest, recycledTo: recycleDest, reason: cmp.reason };
+          upgraded.push(upgradeEntry);
         }
       }
 
       const sidecars = findSidecars(item.srcPath);
-      const res = moveOrLink(item.srcPath, targetDest, mode);
+      const res = moveOrLink(item.srcPath, targetDest, mode, moveOpts);
       if (res.changed) {
+        mainTransferred = true;
         touchedDirs.add(path.dirname(item.srcPath));
         const destDir = path.dirname(targetDest);
         const destStem = path.basename(targetDest, path.extname(targetDest));
         const movedSidecars = [];
         for (const sc of sidecars) {
           const scDest = path.join(destDir, destStem + sc.suffix);
-          const scRes = moveOrLink(sc.srcPath, scDest, mode);
-          if (scRes.changed) {
-            movedSidecars.push({ srcPath: sc.srcPath, destPath: scDest, mode: scRes.actualMode });
+          try {
+            const scRes = moveOrLink(sc.srcPath, scDest, mode, moveOpts);
+            if (scRes.changed) {
+              movedSidecars.push({ srcPath: sc.srcPath, destPath: scDest, mode: scRes.actualMode });
+            }
+          } catch (err) {
+            errors.push({ srcPath: sc.srcPath, error: err.message });
           }
         }
         operations.push({
@@ -310,12 +415,22 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
         });
       }
     } catch (err) {
-      errors.push({ srcPath: item.srcPath, error: err.message });
+      let message = err.message;
+      if (recycledExisting && !mainTransferred && !fs.existsSync(recycledExisting.originalPath)) {
+        try {
+          moveOrLink(recycledExisting.recyclePath, recycledExisting.originalPath, mode === 'atomic' ? 'atomic' : 'move', moveOpts);
+          const idx = upgraded.indexOf(upgradeEntry);
+          if (idx !== -1) upgraded.splice(idx, 1);
+        } catch (rollbackErr) {
+          message += '; could not restore recycled file from ' + recycledExisting.recyclePath + ': ' + rollbackErr.message;
+        }
+      }
+      errors.push({ srcPath: item.srcPath, error: message });
     }
   }
 
   const cleaned = [];
-  if (mode === 'move' && (settings.cleanupEmptyFolders || settings.cleanupJunkFiles)) {
+  if (mode !== 'hardlink' && (settings.cleanupEmptyFolders || settings.cleanupJunkFiles)) {
     for (const dir of touchedDirs) {
       cleaned.push(...cleanupFolder(dir, stopRoot, {
         cleanupEmpty: settings.cleanupEmptyFolders,
@@ -332,32 +447,46 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
   return { batchId, applied: operations.length, operations, held, upgraded, cleaned, errors };
 }
 
-function undoBatch(batchId, cache) {
+function undoBatch(batchId, cache, settings = null, transferOpts = {}) {
   const batch = cache.getUndoBatch(batchId);
   if (!batch) throw new Error('Undo batch not found');
   if (batch.undone) throw new Error('Batch already undone');
   let restored = 0;
   const errors = [];
+  const selected = settings ? normalizeTransferMode(settings.mode) : 'move';
+  // Hardlink undo removes the extra link; restoring the previous library file must move it back.
+  const restoreMode = selected === 'atomic' ? 'atomic' : 'move';
+  const moveOpts = { mediaRoot: transferOpts.mediaRoot };
+  const restore = (from, to) => moveOrLink(from, to, restoreMode, moveOpts);
   for (const op of [...batch.operations].reverse()) {
     try {
       if (op.mode === 'hardlink' || op.mode === 'copy') {
-        if (fs.existsSync(op.destPath)) fs.unlinkSync(op.destPath);
-        for (const sc of op.sidecars || []) {
-          if (fs.existsSync(sc.destPath)) fs.unlinkSync(sc.destPath);
+        if (fs.existsSync(op.destPath)) {
+          if (!fs.existsSync(op.srcPath)) {
+            // The original is gone; restore the remaining copy instead of deleting it.
+            restore(op.destPath, op.srcPath);
+          } else {
+            fs.unlinkSync(op.destPath);
+          }
         }
-        restored++;
+        for (const sc of op.sidecars || []) {
+          if (fs.existsSync(sc.destPath)) {
+            if (!fs.existsSync(sc.srcPath)) restore(sc.destPath, sc.srcPath);
+            else fs.unlinkSync(sc.destPath);
+          }
+        }
       } else {
         if (fs.existsSync(op.destPath)) {
-          safeMoveFile(op.destPath, op.srcPath);
+          restore(op.destPath, op.srcPath);
         }
         for (const sc of op.sidecars || []) {
-          if (fs.existsSync(sc.destPath)) safeMoveFile(sc.destPath, sc.srcPath);
+          if (fs.existsSync(sc.destPath)) restore(sc.destPath, sc.srcPath);
         }
-        if (op.recycledExisting && fs.existsSync(op.recycledExisting.recyclePath)) {
-          safeMoveFile(op.recycledExisting.recyclePath, op.recycledExisting.originalPath);
-        }
-        restored++;
       }
+      if (op.recycledExisting && fs.existsSync(op.recycledExisting.recyclePath)) {
+        restore(op.recycledExisting.recyclePath, op.recycledExisting.originalPath);
+      }
+      restored++;
     } catch (err) {
       errors.push({ op, error: err.message });
     }
@@ -365,7 +494,6 @@ function undoBatch(batchId, cache) {
   cache.markUndone(batchId);
   return { batchId, restored, errors };
 }
-
 
 async function refreshPlexLibrary(settings, tab, fetchFn = fetch) {
   const plex = settings && settings.plex;

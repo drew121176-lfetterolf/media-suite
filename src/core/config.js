@@ -1,9 +1,11 @@
 'use strict';
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const { DEFAULT_PATH_MAPPINGS } = require('./path-map');
 const { DEFAULT_STAGING_PATHS, DEFAULT_LIBRARY_PATHS, VIDEOS_ROOT } = require('./destinations');
 const { DEFAULT_BACKUP_DIR } = require('./backup');
+const { normalizeTransferMode, migrateTransferSettings, logTransferMigration, MIGRATION_FLAG } = require('./transfer-mode');
 
 const DEFAULT_SETTINGS = {
   ollamaUrl: process.env.OLLAMA_URL || 'http://192.168.50.87:11434',
@@ -79,7 +81,7 @@ const DEFAULT_SETTINGS = {
     startHour: 18,
     endHour: 23
   },
-  mode: 'move', // default MOVE (copy -> verify size & checksum -> delete); 'hardlink' optional and OFF by default
+  mode: 'move', // 'move' = default MOVE (copy -> verify size & checksum -> delete); 'hardlink' optional and OFF by default
   cleanupEmptyFolders: true,
   cleanupJunkFiles: true,
   junkFilenames: ['Thumbs.db', '.DS_Store', 'desktop.ini', 'sample.mkv'],
@@ -148,15 +150,41 @@ class ConfigStore {
   }
 
   load() {
+    let raw;
     try {
-      if (fs.existsSync(this.filePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-        const merged = deepMerge(structuredClone(DEFAULT_SETTINGS), migrateSettings(raw));
-        merged.settingsVersion = 3;
-        return merged;
+      if (!fs.existsSync(this.filePath)) return this.defaults();
+      raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return this.defaults();
+    } catch {
+      return this.defaults();
+    }
+    const migration = migrateTransferSettings(raw);
+    let merged;
+    try {
+      merged = deepMerge(structuredClone(DEFAULT_SETTINGS), migrateSettings(migration.settings));
+    } catch {
+      return this.defaults();
+    }
+    merged.settingsVersion = 3;
+    if (migration.migrated) {
+      // Persist only the migration fields so all other saved settings remain unchanged.
+      const tmp = this.filePath + '.ms-tmp-' + crypto.randomBytes(4).toString('hex');
+      try {
+        const permissions = fs.statSync(this.filePath).mode & 0o777;
+        fs.writeFileSync(tmp, JSON.stringify(migration.settings, null, 2), { encoding: 'utf8', mode: permissions });
+        fs.chmodSync(tmp, permissions);
+        fs.renameSync(tmp, this.filePath);
+      } catch (err) {
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+        console.error('[Media Suite] Could not save Transfer Mode migration: ' + err.message);
       }
-    } catch {}
-    return { ...structuredClone(DEFAULT_SETTINGS), settingsVersion: 3 };
+      logTransferMigration(migration.changed);
+    }
+    return merged;
+  }
+
+  defaults() {
+    return { ...structuredClone(DEFAULT_SETTINGS), settingsVersion: 3, [MIGRATION_FLAG]: true };
   }
 
   get() {
@@ -169,8 +197,14 @@ class ConfigStore {
 
   save(patch) {
     const cleaned = migrateSettings(patch);
+    // The migration marker belongs to the server; saving settings cannot reset it.
+    delete cleaned[MIGRATION_FLAG];
+    if (Object.prototype.hasOwnProperty.call(cleaned, 'mode')) {
+      cleaned.mode = normalizeTransferMode(cleaned.mode);
+    }
     this.settings = deepMerge(this.settings, cleaned);
     this.settings.settingsVersion = 3;
+    this.settings[MIGRATION_FLAG] = true;
     fs.mkdirSync(this.configDir, { recursive: true });
     fs.writeFileSync(this.filePath, JSON.stringify(this.settings, null, 2), 'utf8');
     return this.settings;

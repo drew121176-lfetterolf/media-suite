@@ -5,6 +5,8 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const { runExec } = require('./media-probe');
+const { moveOrLink } = require('./file-ops');
+const { normalizeTransferMode } = require('./transfer-mode');
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|gif|bmp)$/i;
 const isImage = n => !!n && !n.endsWith('/') && IMAGE_EXT.test(n) && !/(^|[\\/])__MACOSX[\\/]/i.test(n) && !/(^|[\\/])\._/i.test(n);
@@ -139,7 +141,11 @@ function scanCbrFolder(folderPath) {
   });
 }
 
-async function convertSingleCbr(srcPath, { backupMode = 'delete', backupDir = '/media/_CBR_Backup' } = {}) {
+async function convertSingleCbr(srcPath, { backupMode = 'delete', backupDir = '/media/_CBR_Backup', transferMode = 'move', mediaRoot } = {}) {
+  // The CBR backup setting decides whether the original is kept, backed up, or deleted.
+  // Hardlink must not leave an extra original when that setting says to move it to backup.
+  const transfer = normalizeTransferMode(transferMode) === 'atomic' ? 'atomic' : 'move';
+  const moveOriginal = (from, to) => moveOrLink(from, to, transfer, { mediaRoot });
   const destPath = srcPath.replace(/\.cbr$/i, '.cbz');
   const tmpDest = destPath + '.ms-tmp-' + crypto.randomBytes(3).toString('hex');
 
@@ -156,9 +162,9 @@ async function convertSingleCbr(srcPath, { backupMode = 'delete', backupDir = '/
       listZipEntries(tmpDest);
       fs.renameSync(tmpDest, destPath);
       fs.mkdirSync(backupDir, { recursive: true });
-      fs.renameSync(srcPath, path.join(backupDir, path.basename(srcPath)));
+      moveOriginal(srcPath, path.join(backupDir, path.basename(srcPath)));
     } else {
-      fs.renameSync(srcPath, destPath);
+      moveOriginal(srcPath, destPath);
     }
     return { srcPath, destPath, method: 'instant-zip-swap', pages, verified: true };
   }
@@ -197,7 +203,7 @@ async function convertSingleCbr(srcPath, { backupMode = 'delete', backupDir = '/
     fs.renameSync(tmpDest, destPath);
     if (backupMode === 'backup') {
       fs.mkdirSync(backupDir, { recursive: true });
-      fs.renameSync(srcPath, path.join(backupDir, path.basename(srcPath)));
+      moveOriginal(srcPath, path.join(backupDir, path.basename(srcPath)));
     } else if (backupMode === 'delete') {
       fs.unlinkSync(srcPath);
     }

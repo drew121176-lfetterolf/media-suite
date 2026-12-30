@@ -268,6 +268,7 @@
           <div class="muted" style="margin-bottom:8px">Default is <strong>Safe Move</strong> (copy &rarr; verify size &amp; SHA-256 checksum &rarr; delete source). Original is kept if anything fails. Lower-quality files move to Holding; replaced files move to Recycle.</div>
           <label class="toggle"><input type="radio" name="dlMode" value="move" id="dlModeMove" checked /> Safe Move (copy, verify checksum, delete source) — Recommended</label>
           <label class="toggle"><input type="radio" name="dlMode" value="hardlink" id="dlModeHardlink" /> Hardlink copy (optional, off by default)</label>
+          <label class="toggle"><input type="radio" name="dlMode" value="atomic" id="dlModeAtomic" /> Legacy Atomic Move (same share only; Safe Move across shares)</label>
           <label class="toggle"><input type="checkbox" id="dlAutoCheck" checked /> Check Deluge every 5 minutes for newly completed torrents</label>
         </div>
       </div>
@@ -365,10 +366,12 @@
           <h3>File Operations &amp; Cleanup</h3>
           <label>Transfer Mode
             <select id="setMode" class="input">
-              <option value="move">Atomic Move (instant on single /media mount)</option>
-              <option value="hardlink">Hardlink (keep original for seeding)</option>
+              <option value="move" selected>Safe Move (copy, verify, delete; recommended)</option>
+              <option value="hardlink">Hardlink (optional; keep original for seeding)</option>
+              <option value="atomic">Legacy Atomic Move (same share only)</option>
             </select>
           </label>
+          <div class="hint" id="setModeHint">Safe Move is the default. Hardlink is off by default and makes a verified copy when linking across drives is not possible. Legacy Atomic Move automatically uses Safe Move when moving between different shares or drives.</div>
           <label class="toggle"><input type="checkbox" id="setCleanEmpty" /> Remove empty folders after move</label>
           <label class="toggle"><input type="checkbox" id="setCleanJunk" /> Remove junk files (Thumbs.db, .DS_Store, sample.mkv)</label>
           <label class="toggle"><input type="checkbox" id="setWriteComicInfo" /> Write ComicInfo.xml into .cbz on rename</label>
@@ -488,8 +491,8 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/dom-safe.js?v=1.0.3-beta.2"></script>
-  <script src="/app.js?v=1.0.3-beta.2"></script>
-  <script src="/v103.js?v=1.0.3-beta.2"></script>
+  <script src="/dom-safe.js?v=1.0.3-beta.3"></script>
+  <script src="/app.js?v=1.0.3-beta.3"></script>
+  <script src="/v103.js?v=1.0.3-beta.3"></script>
 </body>
 </html>

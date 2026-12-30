@@ -337,7 +337,7 @@ function createApp(opts = {}) {
         }
         // Only apply Green or explicitly approved items
         const ready = items.filter(it => it.confidence === 'green' || it.approved);
-        const result = applyRenamePlan(ready, settings, cache, tab, body.stopRoot || mediaRoot);
+        const result = applyRenamePlan(ready, settings, cache, tab, body.stopRoot || mediaRoot, { mediaRoot });
 
         // Post-rename metadata writes (ComicInfo.xml / audio tags)
         for (const op of result.operations) {
@@ -391,7 +391,7 @@ function createApp(opts = {}) {
 
       if (req.method === 'POST' && pathname.startsWith('/api/undo/')) {
         const batchId = decodeURIComponent(pathname.slice('/api/undo/'.length));
-        const resUndo = undoBatch(batchId, cache);
+        const resUndo = undoBatch(batchId, cache, config.get(), { mediaRoot });
         return sendJson(res, 200, resUndo);
       }
 
@@ -414,7 +414,7 @@ function createApp(opts = {}) {
         cbrJobs.set(jobId, job);
 
         if (body.sync) {
-          const result = await convertCbrBatch(files, { backupMode, backupDir }, p => {
+          const result = await convertCbrBatch(files, { backupMode, backupDir, transferMode: settings.mode, mediaRoot }, p => {
             job.done = p.done; job.lastFile = p.lastFile;
           });
           job.status = 'done';
@@ -422,7 +422,7 @@ function createApp(opts = {}) {
           return sendJson(res, 200, job);
         }
 
-        convertCbrBatch(files, { backupMode, backupDir }, p => {
+        convertCbrBatch(files, { backupMode, backupDir, transferMode: settings.mode, mediaRoot }, p => {
           job.done = p.done; job.lastFile = p.lastFile;
         }).then(result => {
           job.status = 'done'; job.result = result;

@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { migrateTransferSettings, logTransferMigration } = require('./transfer-mode');
 
 const DEFAULT_BACKUP_DIR = '/media/appdata/media-suite-backups';
 const BACKUP_PREFIX = 'media-suite-backup-';
@@ -199,7 +200,9 @@ class BackupManager {
       ? preserveExistingSecrets(parsed.settings, current)
       : parsed.settings;
 
-    const saved = this.configStore.save(nextSettings);
+    const migration = migrateTransferSettings(nextSettings);
+    const saved = this.configStore.save(migration.settings);
+    if (migration.migrated) logTransferMigration(migration.changed, 'restored backup');
 
     if (this.rules && Array.isArray(parsed.learnedRules)) {
       if (typeof this.rules.replaceAll === 'function') {

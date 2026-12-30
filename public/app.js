@@ -83,7 +83,8 @@
     $('setQuietEnabled').checked = !!(s.quietHours && s.quietHours.enabled);
     $('setQuietStart').value = (s.quietHours && s.quietHours.startHour) ?? 18;
     $('setQuietEnd').value = (s.quietHours && s.quietHours.endHour) ?? 23;
-    $('setMode').value = s.mode || 'move';
+    $('setMode').value = s.mode === 'hardlink' || s.mode === 'atomic' ? s.mode : 'move';
+    if (window.MediaSuiteSyncTransferMode) window.MediaSuiteSyncTransferMode($('setMode').value);
     $('setCleanEmpty').checked = s.cleanupEmptyFolders !== false;
     $('setCleanJunk').checked = s.cleanupJunkFiles !== false;
     $('setWriteComicInfo').checked = s.writeComicInfo !== false;
@@ -445,7 +446,7 @@
         startHour: Number($('setQuietStart').value),
         endHour: Number($('setQuietEnd').value)
       },
-      mode: $('setMode').value,
+      mode: $('setMode').value || 'move',
       cleanupEmptyFolders: $('setCleanEmpty').checked,
       cleanupJunkFiles: $('setCleanJunk').checked,
       writeComicInfo: $('setWriteComicInfo').checked,
@@ -478,6 +479,11 @@
   }
   $('btnSaveSettings').addEventListener('click', saveSettings);
   window.MediaSuiteDOM.queryAll('[data-save]').forEach(b => b.addEventListener('click', saveSettings));
+
+  $('setMode').addEventListener('change', () => {
+    if (window.MediaSuiteSyncTransferMode) window.MediaSuiteSyncTransferMode($('setMode').value);
+  });
+  window.MediaSuiteReloadSettings = loadSettings;
 
   // Quick toggle sync
   ['chkSibling', 'chkAlbumLock', 'chkSeriesLock', 'chkBarcode'].forEach(id => {

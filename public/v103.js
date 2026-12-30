@@ -487,8 +487,7 @@
       if ($('setBackupKeys')) $('setBackupKeys').checked = b.includeApiKeys !== false;
       if ($('setBackupGcd')) $('setBackupGcd').checked = Boolean(b.includeGcdDb);
 
-      if ($('dlModeMove')) $('dlModeMove').checked = s.mode !== 'hardlink';
-      if ($('dlModeHardlink')) $('dlModeHardlink').checked = s.mode === 'hardlink';
+      syncTransferMode(s.mode);
       syncToolbarOutputMode();
       loadBackups();
     } catch {}
@@ -562,13 +561,22 @@
     });
   });
 
-  // Downloads mode radios
-  [$('dlModeMove'), $('dlModeHardlink')].forEach(el => {
+  // Downloads mode radios stay in sync with Settings > File Operations & Cleanup
+  function syncTransferMode(mode) {
+    const selected = mode === 'hardlink' || mode === 'atomic' ? mode : 'move';
+    if ($('dlModeMove')) $('dlModeMove').checked = selected === 'move';
+    if ($('dlModeHardlink')) $('dlModeHardlink').checked = selected === 'hardlink';
+    if ($('dlModeAtomic')) $('dlModeAtomic').checked = selected === 'atomic';
+    if ($('setMode')) $('setMode').value = selected;
+  }
+  window.MediaSuiteSyncTransferMode = syncTransferMode;
+  [$('dlModeMove'), $('dlModeHardlink'), $('dlModeAtomic')].forEach(el => {
     el?.addEventListener('change', async () => {
       if (!el.checked) return;
       try {
         await api('/api/settings', { method: 'POST', body: { mode: el.value } });
-        toast('File handling mode: ' + (el.value === 'hardlink' ? 'Hardlink' : 'Safe Move'));
+        syncTransferMode(el.value);
+        toast('File handling mode: ' + (el.value === 'hardlink' ? 'Hardlink' : el.value === 'atomic' ? 'Legacy Atomic Move' : 'Safe Move'));
       } catch (e) { toast(e.message); }
     });
   });
@@ -591,6 +599,9 @@
           try {
             await api('/api/backup/restore', { method: 'POST', body: { filePath: btn.dataset.restore } });
             toast('Settings restored!');
+            if (window.MediaSuiteReloadSettings) {
+              try { await window.MediaSuiteReloadSettings(); } catch {}
+            }
             loadV103Settings();
           } catch (e) { toast(e.message); }
         };
