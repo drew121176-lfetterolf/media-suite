@@ -153,7 +153,7 @@ function audit(page, files) {
 test('frontend audit: every DOM lookup resolves to index.html or generated markup', () => {
   assert.deepEqual(audit(html, scripts), []);
   const loaded = [...html.matchAll(/<script\s+src="\/([^"?]+)(?:\?[^"]*)?"/g)].map(m => m[1]);
-  assert.deepEqual(loaded, ['dom-safe.js', 'settings-protection.js', 'app.js', 'v103.js']);
+  assert.deepEqual(loaded, ['dom-safe.js', 'settings-protection.js', 'app.js', 'v103.js', 'connection-status.js']);
   for (const f of loaded) assert.ok(scripts[f], f + ' exists');
 });
 
@@ -257,6 +257,7 @@ function handlerEnvironment() {
   ctx.window = ctx;
   ctx.api = api;
   ctx.liveKeys = () => configFor();
+  ctx.loadStatus = async () => { ctx.statusLoads = (ctx.statusLoads || 0) + 1; };
   ctx.toasts = [];
   ctx.toast = m => ctx.toasts.push(m);
   vm.createContext(ctx);

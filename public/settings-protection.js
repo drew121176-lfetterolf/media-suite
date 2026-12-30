@@ -142,6 +142,7 @@
           button.disabled = true;
           try {
             const result = await request('/api/settings/recovery', {});
+            if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
             await reloadForms();
             notify('Restored ' + result.restored.length + ' saved key(s) and login field(s).');
             await refreshRecovery();
@@ -187,6 +188,7 @@
         await request('/api/settings/clear-secret', { field, confirm: true });
         input.value = '';
         baseline.set(id, '');
+        if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
         input.placeholder = '';
         refreshButtons();
         notify(label + ' cleared.');

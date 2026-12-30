@@ -74,6 +74,8 @@
     }, true);
   });
 
+  window.MediaSuiteV103HideViews = () => { vState.activeArrTab = null; hideAllViews(); window.MediaSuiteDOM.queryAll('.tabbar .tab-arr').forEach(b => b.classList.remove('active')); };
+
   // --- Per-Tab Output Mode in Workspace Toolbar ---
   function syncToolbarOutputMode() {
     const sel = $('selTabOutputMode');
@@ -99,11 +101,9 @@
       const d = await api('/api/arr/sonarr/overview');
       vState.data.sonarr = d;
       $('sonarrSub').textContent = `Connected · Sonarr v${d.version || ''} · ${d.seriesCount} series monitored`;
-      setPill('pillSonarr', 'Sonarr ✓', 'ok');
       renderSonarr();
     } catch (e) {
       $('sonarrSub').textContent = e.message;
-      setPill('pillSonarr', 'Sonarr', '');
       body.innerHTML = `<div class="empty-state">${esc(e.message)}</div>`;
     }
   }
@@ -183,11 +183,9 @@
       const d = await api('/api/arr/radarr/overview');
       vState.data.radarr = d;
       $('radarrSub').textContent = `Connected · Radarr v${d.version || ''} · ${d.movieCount} movies`;
-      setPill('pillRadarr', 'Radarr ✓', 'ok');
       renderRadarr();
     } catch (e) {
       $('radarrSub').textContent = e.message;
-      setPill('pillRadarr', 'Radarr', '');
       body.innerHTML = `<div class="empty-state">${esc(e.message)}</div>`;
     }
   }
@@ -258,11 +256,9 @@
       const d = await api('/api/arr/lidarr/overview');
       vState.data.lidarr = d;
       $('lidarrSub').textContent = `Connected · Lidarr v${d.version || ''} · ${d.artistCount} artists · MusicBrainz IDs available`;
-      setPill('pillLidarr', 'Lidarr ✓', 'ok');
       renderLidarr();
     } catch (e) {
       $('lidarrSub').textContent = e.message;
-      setPill('pillLidarr', 'Lidarr', '');
       body.innerHTML = `<div class="empty-state">${esc(e.message)}</div>`;
     }
   }
@@ -327,11 +323,9 @@
     try {
       const d = await api('/api/deluge/torrents');
       vState.data.downloads = d;
-      setPill('pillDeluge', 'Deluge ✓', 'ok');
       renderDownloads();
     } catch (e) {
       $('delugeSub').textContent = e.message;
-      setPill('pillDeluge', 'Deluge', '');
       $('delugeTableWrap').innerHTML = `<div class="empty-state">${esc(e.message)}</div>`;
     }
   }
@@ -361,23 +355,14 @@
     const pr = d.prowlarr;
     const openBtn = $('btnOpenProwlarr');
     if (pr && pr.ok) {
-      setPill('pillProwlarr', `Prowlarr ${pr.healthyIndexers}/${pr.enabledIndexers}`, pr.failingIndexers.length ? 'warn' : 'ok');
       if (openBtn && pr.url) openBtn.href = pr.url;
       const failList = (pr.failingIndexers || []).length
         ? '<div class="muted" style="margin-top:6px">Failing: ' + pr.failingIndexers.map(f => `<span class="badge-arr badge-err">${esc(f.name)}</span>`).join(' ') + '</div>'
         : '<div class="muted" style="margin-top:6px">All enabled search sites are healthy.</div>';
       $('prowlarrHealthBody').innerHTML = `<div><span class="badge-arr ${pr.failingIndexers.length ? 'badge-warn' : 'badge-ok'}">${pr.healthyIndexers} / ${pr.enabledIndexers} healthy</span> <span class="muted">Prowlarr v${esc(pr.version || '')}</span></div>${failList}`;
     } else if (pr && pr.error) {
-      setPill('pillProwlarr', 'Prowlarr !', 'warn');
       $('prowlarrHealthBody').innerHTML = `<span class="badge-arr badge-err">${esc(pr.error)}</span>`;
     }
-  }
-
-  function setPill(id, text, cls) {
-    const el = $(id);
-    if (!el) return;
-    el.textContent = text;
-    el.className = 'pill ' + (cls || '');
   }
 
   // Sub-tab wiring
@@ -545,6 +530,7 @@
         try {
           if (!window.MediaSuiteProtection.canSave()) return;
           vState.settings = await api('/api/settings', { method: 'POST', body: window.MediaSuiteProtection.stripUnchanged(gatherV103Patch()) });
+          if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
           window.MediaSuiteProtection.record(vState.settings, 'saved');
           syncToolbarOutputMode();
         } catch {}
@@ -581,6 +567,7 @@
       if (!el.checked) return;
       try {
         await api('/api/settings', { method: 'POST', body: { mode: el.value } });
+        if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
         syncTransferMode(el.value);
         toast('File handling mode: ' + (el.value === 'hardlink' ? 'Hardlink' : el.value === 'atomic' ? 'Legacy Atomic Move' : 'Safe Move'));
       } catch (e) { toast(e.message); }
@@ -604,6 +591,7 @@
           if (!confirm('Restore settings from ' + btn.dataset.restore + '?')) return;
           try {
             await api('/api/backup/restore', { method: 'POST', body: { filePath: btn.dataset.restore } });
+            if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
             toast('Settings restored!');
             window.MediaSuiteProtection.refreshRecovery();
             if (window.MediaSuiteReloadSettings) {

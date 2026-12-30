@@ -123,6 +123,7 @@
     if (viewName === 'undo') loadUndoHistory();
     if (viewName === 'settings') { loadGcd(); loadRules(); window.MediaSuiteProtection.refreshRecovery(); }
   }
+  window.MediaSuiteShowView = showView;
 
   function renderItems() {
     const counts = { all: state.items.length, green: 0, yellow: 0, red: 0, ready: 0 };
@@ -485,6 +486,7 @@
       window.MediaSuiteProtection.refreshRecovery();
       toast('Settings saved');
       loadStatus();
+      if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
     } catch (err) { toast(err.message, 6000); }
   }
   $('btnSaveSettings').addEventListener('click', saveSettings);
@@ -599,6 +601,7 @@
     el.textContent = text;
   }
   async function runTest(service) {
+    let testedSettings = null;
     const list = service === 'all' ? window.MediaSuiteDOM.queryAll('[data-test]').map(b => b.dataset.test) : [service];
     list.forEach(s => {
       const el = resultElement(s);
@@ -613,6 +616,8 @@
         // Use the saved settings if a form field could not be read.
         toast('Could not read every form field; testing saved settings. ' + err.message, 6000);
       }
+      testedSettings = ['sonarr','radarr','lidarr','prowlarr','deluge','all'].includes(service)
+        ? { arr: settings.arr, deluge: settings.deluge } : null;
       const r = await api('/api/test-key', { method: 'POST', body: { service, settings } });
       if (service === 'all') {
         const results = Array.isArray(r.results) ? r.results : [];
@@ -624,6 +629,13 @@
         showResult(r, service);
       }
     } catch (err) { list.forEach(s => showResult({ service: s, ok: false, message: err.message })); }
+    finally {
+      if (window.MediaSuiteConnections) {
+        if (testedSettings) window.MediaSuiteConnections.afterTest({ service, settings: testedSettings });
+        else window.MediaSuiteConnections.refresh();
+      }
+      if (service === 'all' || service === 'ollama' || service === 'whisper') loadStatus();
+    }
   }
   window.MediaSuiteDOM.queryAll('[data-test]').forEach(b => b.addEventListener('click', () => runTest(b.dataset.test)));
   $('btnTestAll').addEventListener('click', () => runTest('all'));

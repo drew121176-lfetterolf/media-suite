@@ -29,7 +29,7 @@ async function start(root, initial, extra={}){
  if(initial)fs.writeFileSync(file,JSON.stringify({backup:{dir:backupDir,autoEnabled:false},...initial},null,2));
  if(extra.before)extra.before({tmp,configDir,mediaRoot,backupDir,file});
  const {createApp}=require(path.join(root,'src/server.js'));
- const app=createApp({configDir,mediaRoot,fetchFn:async()=>{throw new Error('offline test')},skipConnectivity:true,docker:{socketPath:path.join(tmp,'none.sock')}});
+ const app=createApp({configDir,mediaRoot,fetchFn:extra.fetchFn||(async()=>{throw new Error('offline test')}),connectionTimeoutMs:extra.connectionTimeoutMs,skipConnectivity:true,docker:{socketPath:path.join(tmp,'none.sock')}});
  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
  const base='http://127.0.0.1:'+app.server.address().port;
  const chrome=[process.env.CHROME_PATH,'/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&fs.existsSync(p));

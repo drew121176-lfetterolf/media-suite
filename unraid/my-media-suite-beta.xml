@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>media-suite-beta</Name>
-  <Repository>ghcr.io/drew121176-lfetterolf/media-suite:1.0.3-beta.4</Repository>
+  <Repository>ghcr.io/drew121176-lfetterolf/media-suite:1.0.3-beta.5</Repository>
   <Registry>https://ghcr.io/drew121176-lfetterolf/media-suite</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>

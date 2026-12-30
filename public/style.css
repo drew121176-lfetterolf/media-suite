@@ -348,3 +348,10 @@ body {
 .lib-card { background: linear-gradient(155deg, rgba(30,58,138,0.55), rgba(15,23,42,0.9)); border: 1px solid rgba(148,163,184,0.18); border-radius: 8px; padding: 12px; min-height: 92px; display: flex; flex-direction: column; justify-content: flex-end; }
 .lib-card strong { font-size: 13px; }
 .lib-card span { font-size: 11px; color: #94a3b8; margin-top: 3px; }
+
+.pill.error { border-color: rgba(239,68,68,0.65); color: #f87171; background: rgba(239,68,68,0.14); }
+.status-pills .pill[role="button"] { cursor: pointer; }
+.status-pills .pill[role="button"]:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.connection-focus { outline: 2px solid var(--cyan); outline-offset: 3px; }
+.connection-status-notice { position: fixed; bottom: 64px; right: 20px; max-width: min(460px, calc(100vw - 40px)); padding: 10px 16px; border-radius: 8px; background: #1c2331; color: #fff; border: 1px solid #2a3346; font-weight: 600; z-index: 1300; overflow-wrap: anywhere; }
+.connection-status-notice.error { background: #7f1d1d; border-color: #ef4444; }

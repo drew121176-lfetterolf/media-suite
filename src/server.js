@@ -21,6 +21,7 @@ const { scanDuplicates } = require('./core/duplicates');
 const { writeAudioTags } = require('./core/media-probe');
 const { ArrClient } = require('./core/arr-client');
 const { DelugeClient } = require('./core/deluge-client');
+const { ConnectionStatus } = require('./core/connection-status');
 const { LocationMemory, listVideoLibraryFolders, VIDEOS_ROOT, MUSIC_LIBRARY_ROOT, COMICS_LIBRARY_ROOT } = require('./core/destinations');
 const { BackupManager } = require('./core/backup');
 const { mapPath } = require('./core/path-map');
@@ -95,6 +96,7 @@ function createApp(opts = {}) {
   const gcdImport = new GcdImporter({ configDir, mediaRoot, config, scanner: comicScanner });
   const arrClient = new ArrClient({ configDir, fetchFn });
   const delugeClient = new DelugeClient({ fetchFn });
+  const connectionStatus = new ConnectionStatus({ fetchFn, timeoutMs: opts.connectionTimeoutMs || 3000 });
   const locationMemory = new LocationMemory(configDir);
   const backupManager = new BackupManager({ configStore: config, rules, locationMemory, version: VERSION });
   if (!opts.skipConnectivity) backupManager.startScheduler();
@@ -109,7 +111,7 @@ function createApp(opts = {}) {
       const pathname = u.pathname;
 
       // Static icon & public files
-      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/dom-safe.js' || pathname === '/settings-protection.js' || pathname === '/icon.png')) {
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/dom-safe.js' || pathname === '/settings-protection.js' || pathname === '/connection-status.js' || pathname === '/icon.png')) {
         const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         let filePath = path.join(publicDir, rel);
         if (rel === 'icon.png' && !fs.existsSync(filePath)) {
@@ -171,6 +173,42 @@ function createApp(opts = {}) {
         const body = await readJsonBody(req);
         const result = config.restoreMissingSecrets(body && body.backupId);
         return sendJson(res, 200, result);
+      }
+
+      if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/status/connections') {
+        let connections;
+        if (req.method === 'GET') {
+          // Read only: use the saved credentials without rewriting settings.
+          const signature = s => JSON.stringify([s.arr || {}, (s.deluge || {}).url || '', (s.deluge || {}).password || '']);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const saved = config.get();
+            const before = signature(saved);
+            connections = await connectionStatus.check(saved);
+            if (signature(config.get()) === before) break;
+          }
+        } else {
+          // Refresh after a Test, including values typed but not yet saved. Nothing is saved here.
+          const body = await readJsonBody(req);
+          const saved = config.get();
+          const input = SettingsSecrets.isObject(body.settings) ? body.settings : {};
+          const merged = deepMerge(saved, SettingsSecrets.protectPatch(input, saved, DEFAULT_SETTINGS));
+          const keys = ['sonarr', 'radarr', 'lidarr', 'deluge', 'prowlarr'];
+          const getCfg = (s, k) => (k === 'deluge' ? s.deluge : s.arr && s.arr[k]) || {};
+          const norm = (c, k) => JSON.stringify([String(c.url || '').trim(), String((k === 'deluge' ? c.password : c.apiKey) || '')]);
+          const entries = await Promise.all(keys.map(async k => {
+            const tested = body.service === 'all' || body.service === k;
+            const draft = getCfg(merged, k), current = getCfg(saved, k);
+            if (tested && norm(draft, k) !== norm(current, k)) {
+              const checker = new ConnectionStatus({ fetchFn, timeoutMs: opts.connectionTimeoutMs || 3000 });
+              const result = await checker.checkOne(k, merged);
+              return [k, { ...result, unsaved: true }];
+            }
+            return [k, await connectionStatus.checkOne(k, saved)];
+          }));
+          connections = Object.fromEntries(entries);
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        return sendJson(res, 200, { connections });
       }
 
       if (req.method === 'POST' && pathname === '/api/test-key') {
