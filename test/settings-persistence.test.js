@@ -89,11 +89,12 @@ for (const version of versions) {
     const c = new ConfigStore(f.configDir);
     assertCredentials(c.get());
     assertCredentials(f.read());
-    assert.equal(f.read().settingsVersion, 4);
+    assert.equal(f.read().settingsVersion, 5);
     assert.equal(f.read().transferModeMigratedV103, true);
     assert.deepEqual(f.read().customFutureSetting, saved.customFutureSetting);
     assert.equal(f.read().namingMode, 'manual');
-    assert.equal(f.read().templates.animeTv, saved.templates.animeTv);
+    const legacyAnime = '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{audioTag}{subTag}{specTag}.{ext}';
+    assert.equal(f.read().templates.animeTv, saved.templates.animeTv === legacyAnime ? require('../src/core/config').DEFAULT_SETTINGS.templates.anime : saved.templates.animeTv);
     assert.equal(f.read().templates.tv, saved.templates.tv);
     assert.equal(fs.statSync(f.file).mode & 0o777, 0o640);
 

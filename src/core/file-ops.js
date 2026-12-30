@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { compareQuality } = require('./quality');
 const { normalizeHdr } = require('./media-probe');
 const { normalizeTransferMode } = require('./transfer-mode');
+const { normalizeSeparators, normalizeDestinationPath } = require('./destination-path');
 
 const SIDECAR_EXTS = new Set(['.srt', '.ass', '.ssa', '.sub', '.idx', '.vtt', '.nfo', '.jpg', '.jpeg', '.png', '.webp']);
 
@@ -89,7 +90,9 @@ function captureTokens(fn) {
 function renderTemplate(template, tokens) {
   tokens = withExtraTokens(tokens || {});
   if (tokenCapture) tokenCapture.tokens = tokens;
-  let out = String(template || '{title}.{ext}');
+  let out = normalizeSeparators(template || '{title}.{ext}');
+  if (tokens.title !== undefined && tokens.n === undefined) tokens.n = tokens.title;
+  if (tokens.year !== undefined && tokens.y === undefined) tokens.y = tokens.year;
   for (const [k, v] of Object.entries(tokens || {})) {
     const val = v === undefined || v === null ? '' : String(v);
     out = out.split('{' + k + '}').join(val);
@@ -104,7 +107,7 @@ function renderTemplate(template, tokens) {
   out = out.replace(/\{[a-zA-Z0-9_]+\}/g, '');
   out = out.replace(/__MS_TAG_(\d+)__/g, (_, i) => protectedTags[Number(i)]);
   out = out.replace(/\(\s*\)/g, '').replace(/\[\s*\]/g, '').replace(/\s+-\s+\./g, '.');
-  const parts = out.split('/').map(sanitizeSegment).filter(Boolean);
+  const parts = normalizeSeparators(out).split('/').map(sanitizeSegment).filter(Boolean);
   return parts.join('/');
 }
 
@@ -342,10 +345,14 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot, transferOpts = {
   const held = [];
   const upgraded = [];
   const errors = [];
+  const unchanged = [];
   const touchedDirs = new Set();
 
   for (const item of items) {
-    if (!item.srcPath || !item.destPath) continue;
+    if (!item || !item.srcPath || !item.destPath) {
+      errors.push({ srcPath: item && item.srcPath || '', error: 'Source or destination path is missing' });
+      continue;
+    }
     if (!fs.existsSync(item.srcPath)) {
       errors.push({ srcPath: item.srcPath, error: 'Source file not found' });
       continue;
@@ -354,7 +361,10 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot, transferOpts = {
     let upgradeEntry = null;
     let mainTransferred = false;
     try {
-      let targetDest = item.destPath;
+      let targetDest = normalizeDestinationPath(item.destPath, transferOpts.mediaRoot);
+      if (targetDest.includes('\0') || targetDest.split('/').includes('..')) {
+        throw new Error('Invalid destination path: ' + targetDest);
+      }
       let qualityOutcome = null;
 
       // Quality protection when destination already exists
@@ -365,9 +375,10 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot, transferOpts = {
         const cmp = compareQuality(incInfo, exInfo, mediaType);
         qualityOutcome = cmp;
         if (cmp.decision === 'reject') {
-          const holdDir = qp.holdingDir || '/media/Video Editing/Needs To Be Edited/_Holding';
+          const holdDir = normalizeDestinationPath(qp.holdingDir || '/media/Video Editing/Needs To Be Edited/_Holding', transferOpts.mediaRoot);
           const holdDest = uniquePath(path.join(holdDir, path.basename(item.srcPath)));
           const res = moveOrLink(item.srcPath, holdDest, mode, moveOpts);
+          if (!res.changed) errors.push({ srcPath: item.srcPath, error: 'File was not moved to the holding folder' });
           if (res.changed) {
             touchedDirs.add(path.dirname(item.srcPath));
             operations.push({ srcPath: item.srcPath, destPath: holdDest, mode: res.actualMode, sidecars: [], status: 'held', qualityReason: cmp.reason });
@@ -376,7 +387,7 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot, transferOpts = {
           continue;
         }
         if (cmp.decision === 'upgrade') {
-          const recycleDir = qp.recycleDir || '/media/Video Editing/Needs To Be Edited/_Recycle';
+          const recycleDir = normalizeDestinationPath(qp.recycleDir || '/media/Video Editing/Needs To Be Edited/_Recycle', transferOpts.mediaRoot);
           const recycleDest = uniquePath(path.join(recycleDir, path.basename(targetDest)));
           const recycled = recycleFile(targetDest, recycleDest, mode, moveOpts);
           recycledExisting = { originalPath: targetDest, recyclePath: recycleDest, mode: recycled.actualMode };
@@ -413,6 +424,12 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot, transferOpts = {
           status: recycledExisting ? 'upgraded' : 'moved',
           qualityOutcome
         });
+      } else {
+        if (path.resolve(item.srcPath) === path.resolve(targetDest)) {
+          unchanged.push({ srcPath: item.srcPath, destPath: targetDest, reason: 'File is already at the destination' });
+        } else {
+          errors.push({ srcPath: item.srcPath, error: 'File was not moved' });
+        }
       }
     } catch (err) {
       let message = err.message;
@@ -444,7 +461,7 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot, transferOpts = {
     cache.recordUndoBatch(batchId, tab, `${operations.length} ${tab} item${operations.length === 1 ? '' : 's'} (${mode})`, operations);
   }
 
-  return { batchId, applied: operations.length, operations, held, upgraded, cleaned, errors };
+  return { batchId, applied: operations.length, operations, held, upgraded, cleaned, errors, unchanged };
 }
 
 function undoBatch(batchId, cache, settings = null, transferOpts = {}) {

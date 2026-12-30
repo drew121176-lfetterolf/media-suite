@@ -73,7 +73,7 @@ test('transfer migration: old defaults switch once to Safe Move and preserve eve
     const first = new ConfigStore(f.configDir);
     assert.equal(first.get().mode, 'move');
     const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
-    assert.equal(disk.settingsVersion, 4);
+    assert.equal(disk.settingsVersion, 5);
     assert.equal(disk.mode, 'move');
     assert.equal(disk.transferModeMigratedV103, true);
     for (const key of ['cleanupEmptyFolders', 'cleanupJunkFiles', 'writeComicInfo', 'customSetting']) {

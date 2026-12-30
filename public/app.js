@@ -327,14 +327,73 @@
 
   $('lightbox').addEventListener('click', () => $('lightbox').classList.add('hidden'));
 
+  function showApplyResults(res) {
+    let panel = document.getElementById('applyResults');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'applyResults';
+      panel.setAttribute('role', 'status');
+      const workspace = document.getElementById('mainWorkspace');
+      const split = workspace && workspace.querySelector('.split-pane');
+      if (split) split.parentNode.insertBefore(panel, split);
+      else if (workspace) workspace.appendChild(panel);
+      else { toast('Apply error: could not display details.'); return; }
+    }
+    panel.textContent = '';
+    const errors = Array.isArray(res.errors) ? res.errors : [];
+    panel.classList.toggle('hidden', errors.length === 0);
+    if (!errors.length) return;
+    panel.style.cssText = 'margin:12px 0;padding:12px 16px;border:1px solid #ef4444;border-radius:8px;overflow-wrap:anywhere;';
+    const title = document.createElement('strong');
+    title.textContent = 'Applied ' + (res.applied || 0) + ' item(s). ' + errors.length + ' item(s) had a problem:';
+    panel.appendChild(title);
+    const list = document.createElement('ul');
+    for (const err of errors) {
+      const li = document.createElement('li');
+      const name = err.srcPath ? String(err.srcPath).split(/[\\/]/).pop() : '';
+      li.textContent = (name ? name + ': ' : '') + (err.error || 'Unknown error');
+      list.appendChild(li);
+    }
+    panel.appendChild(list);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn btn-sm btn-secondary';
+    close.textContent = 'Dismiss';
+    close.addEventListener('click', () => panel.classList.add('hidden'));
+    panel.appendChild(close);
+  }
+
+  let applying = false;
   $('btnApplyReady').addEventListener('click', async () => {
+    if (applying) return;
     const readyIds = state.items.filter(i => i.confidence === 'green' || i.approved).map(i => i.id);
     if (!readyIds.length) return toast('No Green/approved items ready to move.');
+    applying = true;
+    $('btnApplyReady').disabled = true;
     try {
       const res = await api('/api/apply', { method: 'POST', body: { tab: state.tab, itemIds: readyIds } });
-      toast(`Applied ${res.applied} item(s) — Undo batch ${res.batchId}`);
+      const errors = Array.isArray(res.errors) ? res.errors : [];
+      showApplyResults(res);
+      const unchanged = Array.isArray(res.unchanged) ? res.unchanged : [];
+      if (errors.length) {
+        const summary = errors.map(e => (e.srcPath ? String(e.srcPath).split(/[\\/]/).pop() + ': ' : '') + e.error).join('\n');
+        toast('Applied ' + res.applied + ' item(s)\n' + summary + (res.applied ? '\nUndo batch ' + res.batchId : ''), 12000);
+        const t = $('toast');
+        t.style.background = '#ef4444';
+        t.style.color = '#ffffff';
+      } else if (!res.applied && unchanged.length) {
+        toast('Applied 0 items. ' + unchanged.length + ' file(s) already at the destination.');
+      } else if (!res.applied) {
+        toast('Applied 0 items. No files were moved.');
+      } else {
+        toast('Applied ' + res.applied + ' item(s) — Undo batch ' + res.batchId);
+      }
     } catch (err) {
-      toast('Apply error: ' + err.message);
+      showApplyResults({ applied: 0, errors: [{ error: err.message }] });
+      toast('Apply error: ' + err.message, 12000);
+    } finally {
+      applying = false;
+      $('btnApplyReady').disabled = false;
     }
   });
 

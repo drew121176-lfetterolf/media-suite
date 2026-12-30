@@ -265,7 +265,9 @@ class BackupManager {
       nextSettings.transferModeMigratedV103 = true;
     }
     const migration = migrateTransferSettings(nextSettings);
-    const saved = this.configStore.saveWithBackup(migration.settings, 'before-backup-restore');
+    const saved = this.configStore.saveWithBackup(migration.settings, 'before-backup-restore', {
+      upgradeLegacyTemplates: (Number(parsed.settings.settingsVersion) || 0) < 5
+    });
     if (migration.migrated) logTransferMigration(migration.changed, 'restored backup');
 
     const disk = this.configStore.readDisk();

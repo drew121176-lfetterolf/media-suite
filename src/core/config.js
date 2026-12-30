@@ -4,6 +4,7 @@ const crypto = require('crypto');
 const path = require('path');
 const { DEFAULT_PATH_MAPPINGS } = require('./path-map');
 const { DEFAULT_STAGING_PATHS, DEFAULT_LIBRARY_PATHS, VIDEOS_ROOT } = require('./destinations');
+const { normalizeSeparators, normalizeDestinationPath } = require('./destination-path');
 const { DEFAULT_BACKUP_DIR, BACKUP_PREFIX } = require('./backup');
 const S = require('./settings-secrets');
 const { normalizeTransferMode, migrateTransferSettings, logTransferMigration, MIGRATION_FLAG } = require('./transfer-mode');
@@ -115,7 +116,35 @@ const DEFAULT_SETTINGS = {
   }
 };
 
-const SETTINGS_VERSION = 4;
+const SETTINGS_VERSION = 5;
+
+// Previous built-in defaults. Custom templates are preserved.
+const LEGACY_VIDEO_TEMPLATES = {
+  movies: '{title} ({year}){tmdbTag}/{title} ({year}){editionTag}{specTag}.{ext}',
+  tv: '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{specTag}.{ext}',
+  anime: '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{audioTag}{subTag}{specTag}.{ext}',
+  animeMovies: '{title} ({year})/{title} ({year}){audioTag}{specTag}.{ext}'
+};
+
+function migrateNamingAndPaths(input, upgradeTemplates) {
+  const out = { ...input };
+  for (const group of ['templates', 'stagingPaths', 'destinations']) {
+    if (!S.isObject(out[group])) continue;
+    out[group] = { ...out[group] };
+    for (const [tab, value] of Object.entries(out[group])) {
+      if (typeof value !== 'string' || !value) continue;
+      if (group === 'templates') {
+        let t = normalizeSeparators(value);
+        const key = tab === 'animeTv' ? 'anime' : tab;
+        if (upgradeTemplates && LEGACY_VIDEO_TEMPLATES[key] === t) t = DEFAULT_SETTINGS.templates[key];
+        out[group][tab] = t;
+      } else {
+        out[group][tab] = normalizeDestinationPath(value);
+      }
+    }
+  }
+  return out;
+}
 
 function deepMerge(target, source) {
   if (!S.isObject(source)) return target;
@@ -146,7 +175,8 @@ function migrateSettings(raw) {
 function withDefaults(raw) {
   const saved = migrateSettings(raw);
   // A damaged or legacy section must not make later reads crash, but saved secrets are kept.
-  const merged = deepMerge(structuredClone(DEFAULT_SETTINGS), saved);
+  let merged = deepMerge(structuredClone(DEFAULT_SETTINGS), saved);
+  merged = migrateNamingAndPaths(merged, (Number(saved.settingsVersion) || 0) < 5);
   merged.settingsVersion = Math.max(SETTINGS_VERSION, Number(saved.settingsVersion) || 0);
   return merged;
 }
@@ -359,7 +389,7 @@ class ConfigStore {
     return this.settings;
   }
 
-  save(patch) {
+  save(patch, { upgradeLegacyTemplates = false } = {}) {
     if (!S.isObject(patch)) throw S.bad('Settings must be a JSON object');
     const { settings: current } = this.currentForWrite();
     const cleaned = migrateSettings(patch);
@@ -370,7 +400,10 @@ class ConfigStore {
     if (S.own(cleaned, 'mode')) cleaned.mode = normalizeTransferMode(cleaned.mode);
 
     const protectedPatch = S.protectPatch(cleaned, current, DEFAULT_SETTINGS);
-    const next = deepMerge(current, protectedPatch);
+    let next = deepMerge(current, protectedPatch);
+    if (S.isObject(cleaned.templates) || S.isObject(cleaned.stagingPaths) || S.isObject(cleaned.destinations)) {
+      next = migrateNamingAndPaths(next, upgradeLegacyTemplates);
+    }
     let replaced = false;
     for (const [name, entry] of S.collectSecrets(current)) {
       const now = S.getAt(next, entry.path);
@@ -391,9 +424,9 @@ class ConfigStore {
     return this.commit(next, { backupReason: options });
   }
 
-  saveWithBackup(patch, reason) {
+  saveWithBackup(patch, reason, options = {}) {
     this._nextBackupReason = reason;
-    try { return this.save(patch); }
+    try { return this.save(patch, options); }
     finally { this._nextBackupReason = null; }
   }
 

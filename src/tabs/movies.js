@@ -43,6 +43,7 @@ function parseMovieFilename(filePath) {
     year,
     edition: editionMatch ? editionMatch[1].replace(/\s+/g, ' ') : '',
     isExtra,
+    source: detectSourceFromText(filePath),
     ext
   };
 }

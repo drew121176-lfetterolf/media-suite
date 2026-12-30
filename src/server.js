@@ -26,6 +26,7 @@ const { LocationMemory, listVideoLibraryFolders, VIDEOS_ROOT, MUSIC_LIBRARY_ROOT
 const { BackupManager } = require('./core/backup');
 const keyImport = require('./core/key-import');
 const { mapPath } = require('./core/path-map');
+const { normalizeDestinationPath } = require('./core/destination-path');
 const { writeMetronInfoToCbz } = require('./comics/metroninfo-writer');
 
 const Movies = require('./tabs/movies');
@@ -73,6 +74,11 @@ function sendJson(res, status, data) {
 }
 
 function recalcDest(item, candidate, settings, opts = {}) {
+  const dest = recalcDestRaw(item, candidate, settings, opts);
+  return dest ? normalizeDestinationPath(dest, opts.mediaRoot) : dest;
+}
+
+function recalcDestRaw(item, candidate, settings, opts = {}) {
   if (item.tab === 'movies') return Movies.buildMovieDest(candidate, item.parsed, item.probe || {}, settings, { ...opts, srcPath: item.srcPath });
   if (item.tab === 'tv') return Tv.buildTvDest(candidate, item.parsed, item.probe || {}, settings, { ...opts, srcPath: item.srcPath });
   if (item.tab === 'anime') return Anime.buildAnimeDest(candidate, item.parsed, item.probe || {}, settings, { ...opts, srcPath: item.srcPath });
@@ -80,6 +86,20 @@ function recalcDest(item, candidate, settings, opts = {}) {
   if (item.tab === 'music') return Music.buildMusicDest(candidate, item.parsed, settings, item.probe || {});
   if (item.tab === 'comics') return buildComicDest(candidate, item.srcPath, settings);
   return item.destPath;
+}
+
+function normalizeScannedItem(item, mediaRoot) {
+  if (!item) return;
+  if (item.destPath) item.destPath = normalizeDestinationPath(item.destPath, mediaRoot);
+  if (item.destInfo && item.destInfo.destRoot) {
+    const destRoot = normalizeDestinationPath(item.destInfo.destRoot, mediaRoot);
+    item.destInfo = { ...item.destInfo, destRoot, folderName: path.posix.basename(destRoot) };
+  }
+  // A single English audio track is normally the original audio for movies and TV.
+  if (item.tab !== 'anime' && item.tab !== 'animeMovies' && item.probe && item.probe.audioTag === ' [Dub]') {
+    const explicit = /(?:^|[^a-z])(?:dub|dubbed)(?:$|[^a-z])/i.test(path.basename(item.srcPath || ''));
+    if (!explicit) item.probe = { ...item.probe, audioTag: '' };
+  }
 }
 
 function createApp(opts = {}) {
@@ -325,7 +345,10 @@ function createApp(opts = {}) {
         else if (tab === 'comics') items = await comicScanner.scan(folderPath, settings, { cache, ai, useAi, learned });
         else return sendJson(res, 400, { error: 'Unknown tab: ' + tab });
 
-        for (const it of items) scanStore.set(it.id, it);
+        for (const it of items) {
+          normalizeScannedItem(it, mediaRoot);
+          scanStore.set(it.id, it);
+        }
         return sendJson(res, 200, { tab, path: folderPath, count: items.length, items });
       }
 
@@ -340,7 +363,7 @@ function createApp(opts = {}) {
         const settings = config.get();
         const candidate = item.candidates[idx];
         item.pickedIndex = idx;
-        item.destPath = recalcDest(item, candidate, settings);
+        item.destPath = recalcDest(item, candidate, settings, { mediaRoot });
         item.confidence = 'green';
         item.approved = true;
         item.manualOverride = true;
@@ -358,7 +381,7 @@ function createApp(opts = {}) {
         let candidate;
         try { candidate = manualCandidate(item, body.fields || {}); } catch (e) { return sendJson(res, 400, { error: e.message }); }
         item.candidates = [candidate, ...item.candidates].slice(0, 5);
-        Object.assign(item, { pickedIndex: 0, destPath: recalcDest(item, candidate, settings), confidence: 'green', approved: true, manualOverride: true, ollamaReason: 'Edited by hand: ' + candidate.label });
+        Object.assign(item, { pickedIndex: 0, destPath: recalcDest(item, candidate, settings, { mediaRoot }), confidence: 'green', approved: true, manualOverride: true, ollamaReason: 'Edited by hand: ' + candidate.label });
         const rule = settings.learnMatches === false ? null : rules.learn(item, candidate);
         return sendJson(res, 200, { item, rule });
       }
@@ -386,6 +409,7 @@ function createApp(opts = {}) {
         else if (item.tab === 'animeMovies') updated = await AnimeMovies.deepSampleAnimeMovie(item, settings, { ai });
         else if (item.tab === 'music') updated = await Music.deepSampleMusic(item, settings, { ai });
         else if (item.tab === 'comics') updated = await comicScanner.deepSample(item, settings, { ai });
+        normalizeScannedItem(updated, mediaRoot);
         scanStore.set(updated.id, updated);
         return sendJson(res, 200, { item: updated });
       }
@@ -395,40 +419,58 @@ function createApp(opts = {}) {
         const settings = config.get();
         const tab = body.tab || 'movies';
         let items = [];
+        const skipped = [];
         if (Array.isArray(body.itemIds)) {
-          items = body.itemIds.map(id => scanStore.get(id)).filter(Boolean);
+          for (const id of new Set(body.itemIds)) {
+            const item = scanStore.get(id);
+            if (item) items.push(item);
+            else skipped.push({ itemId: id, srcPath: '', error: 'Item not found in current scan. Scan the folder again.' });
+          }
         } else if (Array.isArray(body.items)) {
-          items = body.items;
+          items = body.items.filter(Boolean);
         }
         // Only apply Green or explicitly approved items
-        const ready = items.filter(it => it.confidence === 'green' || it.approved);
+        const ready = [];
+        for (const it of items) {
+          if (it.confidence === 'green' || it.approved) ready.push(it);
+          else skipped.push({ itemId: it.id, srcPath: it.srcPath || '', error: 'Needs confirmation before moving. Select a match to approve this item.' });
+        }
         const result = applyRenamePlan(ready, settings, cache, tab, body.stopRoot || mediaRoot, { mediaRoot });
+        result.errors = [...skipped, ...result.errors];
+        result.skipped = skipped;
+        if (!items.length && !skipped.length) {
+          result.errors.push({ srcPath: '', error: 'No items were sent to rename and move.' });
+        }
 
         // Post-rename metadata writes (ComicInfo.xml / audio tags)
         for (const op of result.operations) {
-          const orig = ready.find(i => i.srcPath === op.srcPath);
-          const cand = orig && orig.candidates && orig.candidates[orig.pickedIndex || 0];
-          if (tab === 'comics' && cand) {
-            await comicScanner.writeComicInfoIfEnabled(op.destPath, cand, settings);
-            if (settings.writeMetronInfo !== false) {
-              await writeMetronInfoToCbz(op.destPath, {
-                series: cand.series, issue: cand.issue, publisher: cand.publisher,
-                coverDate: cand.date, metronId: cand.metronId || '', comicvineId: cand.comicvineId || '', gcdId: cand.gcdId || ''
+          try {
+            const orig = ready.find(i => i.srcPath === op.srcPath);
+            const cand = orig && orig.candidates && orig.candidates[orig.pickedIndex || 0];
+            if (tab === 'comics' && cand) {
+              await comicScanner.writeComicInfoIfEnabled(op.destPath, cand, settings);
+              if (settings.writeMetronInfo !== false) {
+                await writeMetronInfoToCbz(op.destPath, {
+                  series: cand.series, issue: cand.issue, publisher: cand.publisher,
+                  coverDate: cand.date, metronId: cand.metronId || '', comicvineId: cand.comicvineId || '', gcdId: cand.gcdId || ''
+                });
+              }
+            }
+            // Remember library destination for future episodes/movies
+            const outMode = (settings.outputMode && settings.outputMode[tab]) || 'staging';
+            if (outMode === 'library' && op.status !== 'held' && cand && (cand.series || cand.title) && tab !== 'music' && tab !== 'comics') {
+              const folderRoot = path.dirname(path.dirname(op.destPath));
+              locationMemory.remember(cand.series || cand.title, folderRoot, tab);
+            } else if (tab === 'music' && cand && settings.writeAudioTags) {
+              await writeAudioTags(op.destPath, {
+                artist: cand.artist,
+                album: cand.album,
+                title: cand.title,
+                date: cand.year
               });
             }
-          }
-          // Remember library destination for future episodes/movies
-          const outMode = (settings.outputMode && settings.outputMode[tab]) || 'staging';
-          if (outMode === 'library' && op.status !== 'held' && cand && (cand.series || cand.title) && tab !== 'music' && tab !== 'comics') {
-            const folderRoot = path.dirname(path.dirname(op.destPath));
-            locationMemory.remember(cand.series || cand.title, folderRoot, tab);
-          } else if (tab === 'music' && cand && settings.writeAudioTags) {
-            await writeAudioTags(op.destPath, {
-              artist: cand.artist,
-              album: cand.album,
-              title: cand.title,
-              date: cand.year
-            });
+          } catch (err) {
+            result.errors.push({ srcPath: op.destPath, error: 'File moved, but metadata could not be saved: ' + err.message });
           }
         }
         const plex = await refreshPlexLibrary(settings, tab, fetchFn);
@@ -579,8 +621,9 @@ function createApp(opts = {}) {
         const settings = config.get();
         const cand = (item.candidates && item.candidates[item.pickedIndex || 0]) || {};
         cand.manualDestRoot = folderPath;
-        item.destPath = recalcDest(item, cand, settings, { manualDestRoot: folderPath, locationMemory });
-        item.destInfo = { mode: 'library', destRoot: folderPath, folderName: path.posix.basename(folderPath), reason: 'Manually selected', needsConfirm: false };
+        item.destPath = recalcDest(item, cand, settings, { manualDestRoot: folderPath, locationMemory, mediaRoot });
+        const normalizedRoot = normalizeDestinationPath(folderPath, mediaRoot);
+        item.destInfo = { mode: 'library', destRoot: normalizedRoot, folderName: path.posix.basename(normalizedRoot), reason: 'Manually selected', needsConfirm: false };
         scanStore.set(item.id, item);
         return sendJson(res, 200, { item });
       }

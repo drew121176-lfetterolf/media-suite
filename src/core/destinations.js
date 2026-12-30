@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { normalizeDestinationPath } = require('./destination-path');
 
 const VIDEOS_ROOT = '/media/Media/Videos';
 const MUSIC_LIBRARY_ROOT = '/media/Media/Music';
@@ -205,7 +206,7 @@ function suggestLibraryFolder(tab, meta = {}, videosRoot = VIDEOS_ROOT) {
  * Respects per-tab outputMode ('staging' default vs 'library'), explicit manual override,
  * existing-location memory, and smart suggestion.
  */
-function resolveDestination(tab, settings, meta = {}, locationMemory = null) {
+function resolveDestinationRaw(tab, settings, meta = {}, locationMemory = null) {
   const outputMode = (settings.outputMode && settings.outputMode[tab]) || 'staging';
   if (meta.manualDestRoot) {
     return {
@@ -253,18 +254,31 @@ function resolveDestination(tab, settings, meta = {}, locationMemory = null) {
 }
 
 
-function resolveEffectiveDest(tab, settings, meta = {}, locationMemory = null) {
+function normalizedDestination(info, mediaRoot) {
+  const destRoot = normalizeDestinationPath(info.destRoot, mediaRoot);
+  if (destRoot === info.destRoot) return info;
+  return { ...info, destRoot, folderName: path.posix.basename(destRoot) };
+}
+
+function resolveDestination(tab, settings, meta = {}, locationMemory = null, mediaRoot) {
+  return normalizedDestination(resolveDestinationRaw(tab, settings, meta, locationMemory), mediaRoot);
+}
+
+function resolveEffectiveDest(tab, settings, meta = {}, locationMemory = null, mediaRoot) {
   const outputMode = (settings.outputMode && settings.outputMode[tab]) || 'staging';
   const customDest = settings.destinations && settings.destinations[tab];
   const defaultLib = DEFAULT_LIBRARY_PATHS[tab];
   const stagingPath = (settings.stagingPaths && settings.stagingPaths[tab]) || DEFAULT_STAGING_PATHS[tab];
   // Legacy compatibility: if caller explicitly overrode destinations[tab] away from default library
   // while leaving stagingPaths[tab] at default, honor their explicit destinations[tab].
-  if (!meta.manualDestRoot && outputMode === 'staging' && customDest && customDest !== defaultLib && stagingPath === DEFAULT_STAGING_PATHS[tab]) {
-    return { mode: 'staging', destRoot: customDest, folderName: path.posix.basename(customDest), reason: 'Custom destination', needsConfirm: false };
+  if (!meta.manualDestRoot && outputMode === 'staging' && customDest &&
+      normalizeDestinationPath(customDest, mediaRoot) !== normalizeDestinationPath(defaultLib, mediaRoot) &&
+      normalizeDestinationPath(stagingPath, mediaRoot) === normalizeDestinationPath(DEFAULT_STAGING_PATHS[tab], mediaRoot)) {
+    return normalizedDestination({ mode: 'staging', destRoot: customDest, folderName: path.posix.basename(customDest), reason: 'Custom destination', needsConfirm: false }, mediaRoot);
   }
-  return resolveDestination(tab, settings, meta, locationMemory);
+  return resolveDestination(tab, settings, meta, locationMemory, mediaRoot);
 }
+
 
 module.exports = {
   resolveEffectiveDest,
