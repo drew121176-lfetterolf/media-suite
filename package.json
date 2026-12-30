@@ -1,7 +1,7 @@
 {
   "name": "media-suite-docker",
-  "version": "1.0.2",
-  "description": "All-in-One 6-Tab Media Suite (Movies, TV, Anime TV, Anime Movies, Music, Comics) + Bulk CBR-to-CBZ Converter for Unraid",
+  "version": "1.0.3",
+  "description": "All-in-One Media Suite (Movies, TV, Anime TV, Anime Movies, Music, Comics + Sonarr, Radarr, Lidarr, Prowlarr, Deluge) for Unraid",
   "private": true,
   "main": "src/server.js",
   "engines": {

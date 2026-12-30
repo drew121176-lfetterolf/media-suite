@@ -1,8 +1,14 @@
 'use strict';
 const { readErrorDetail } = require('./ai-queue');
+const { ArrClient } = require('./arr-client');
+const { DelugeClient } = require('./deluge-client');
 
-const SERVICES = { tmdb: 'TMDB', acoustid: 'AcoustID', comicvine: 'Comic Vine', metron: 'Metron', plex: 'Plex', ollama: 'Ollama', whisper: 'Whisper' };
-const UA = 'MediaSuite/1.0.2 (personal media organizer)';
+const SERVICES = {
+  tmdb: 'TMDB', acoustid: 'AcoustID', comicvine: 'Comic Vine', metron: 'Metron',
+  plex: 'Plex', ollama: 'Ollama', whisper: 'Whisper',
+  sonarr: 'Sonarr', radarr: 'Radarr', lidarr: 'Lidarr', prowlarr: 'Prowlarr', deluge: 'Deluge'
+};
+const UA = 'MediaSuite/1.0.3 (personal media organizer)';
 
 function httpBase(u) {
   const s = String(u || '').trim().replace(/\/+$/, '');
@@ -40,53 +46,82 @@ const CHECKS = {
     const res = await get('https://comicvine.gamespot.com/api/types/?format=json&api_key=' + encodeURIComponent(key));
     const b = await body(res);
     if (res.ok && b.status_code === 1) return ok('Key works');
-    return no(b.error && b.error !== 'OK' ? b.error : 'HTTP ' + res.status);
+    return no(b.error || 'HTTP ' + res.status);
   },
   async metron(s, get) {
-    const user = String(s.metronUser || '').trim(), pass = String(s.metronPassword || '');
-    if (!pass) return no('Enter your Metron username and password');
-    const auth = user ? 'Basic ' + Buffer.from(user + ':' + pass, 'utf8').toString('base64') : 'Bearer ' + pass;
-    const res = await get('https://metron.cloud/api/series/?name=mediasuite-login-check', { Authorization: auth });
-    if (res.ok) return ok('Login works');
-    if (res.status === 401 || res.status === 403) return fail(res, 'Login rejected');
-    if (res.status === 429) return no('Rate limited, try again in a minute');
-    return fail(res);
+    const u = String(s.metronUser || '').trim(), p = String(s.metronPassword || '').trim();
+    if (!u || !p) return no('Enter both Metron username and password');
+    const auth = 'Basic ' + Buffer.from(u + ':' + p).toString('base64');
+    const res = await get('https://metron.cloud/api/publisher/?page=1', { Authorization: auth });
+    if (res.status === 401 || res.status === 403) return no('Invalid Metron username or password');
+    if (res.status === 429) return no('Metron rate limited (20 req/min) — try again shortly');
+    return res.ok ? ok('Connected to Metron (Basic auth)') : fail(res);
   },
   async plex(s, get) {
     const p = s.plex || {};
     if (!p.url) return no('No Plex URL entered');
-    if (!p.token) return no('No token entered');
-    const res = await get(httpBase(p.url) + '/library/sections', { 'X-Plex-Token': String(p.token).trim() });
+    const base = httpBase(p.url);
+    if (!p.token) return no('No Plex token entered');
+    const res = await get(base + '/library/sections', { 'X-Plex-Token': p.token, Accept: 'application/json' });
     if (res.status === 401) return no('Invalid Plex token');
-    if (!res.ok) return fail(res);
-    const b = await body(res);
-    const n = ((b.MediaContainer && b.MediaContainer.Directory) || []).length;
-    return ok('Token works (' + n + ' librar' + (n === 1 ? 'y' : 'ies') + ')');
+    return res.ok ? ok('Connected to Plex') : fail(res);
   },
   async ollama(s, get) {
-    const res = await get(httpBase(s.ollamaUrl) + '/api/tags');
+    const base = httpBase(s.ollamaUrl);
+    const res = await get(base + '/api/tags');
     if (!res.ok) return fail(res);
-    const models = ((await body(res)).models || []).map(m => m.name || m.model);
-    const want = String(s.ollamaModel || '').trim();
-    if (want && !models.some(m => m === want || m === want + ':latest')) return no('Reachable, but model "' + want + '" is not installed' + (models.length ? ' (have: ' + models.slice(0, 5).join(', ') + ')' : ''));
-    return ok('Reachable' + (want ? ', ' + want + ' installed' : ''));
+    const b = await body(res);
+    const models = (b.models || []).map(m => m.name);
+    const want = s.ollamaModel || '';
+    const has = want && models.some(m => m === want || m.startsWith(want.split(':')[0]));
+    return has ? ok(`Connected · ${want} ready`) : no(`Connected, but model ${want} is not installed`);
   },
   async whisper(s, get) {
-    const res = await get(httpBase(s.whisperUrl) + '/docs');
-    return res.ok ? ok('Reachable') : fail(res);
+    const base = httpBase(s.whisperUrl);
+    const res = await get(base + '/docs');
+    return res.ok ? ok('Connected to Whisper') : fail(res);
+  },
+  async sonarr(s, _get, fetchFn) {
+    const client = new ArrClient({ fetchFn });
+    return client.testConnection('sonarr', (s.arr && s.arr.sonarr) || {});
+  },
+  async radarr(s, _get, fetchFn) {
+    const client = new ArrClient({ fetchFn });
+    return client.testConnection('radarr', (s.arr && s.arr.radarr) || {});
+  },
+  async lidarr(s, _get, fetchFn) {
+    const client = new ArrClient({ fetchFn });
+    return client.testConnection('lidarr', (s.arr && s.arr.lidarr) || {});
+  },
+  async prowlarr(s, _get, fetchFn) {
+    const client = new ArrClient({ fetchFn });
+    return client.testConnection('prowlarr', (s.arr && s.arr.prowlarr) || {});
+  },
+  async deluge(s, _get, fetchFn) {
+    const client = new DelugeClient({ fetchFn });
+    return client.testConnection(s.deluge || {});
   }
 };
 
-async function testService(service, settings, fetchFn = fetch) {
-  if (!Object.prototype.hasOwnProperty.call(CHECKS, service)) return { service, ok: false, message: 'Unknown service' };
-  const get = (url, headers = {}) => fetchFn(url, { headers: { Accept: 'application/json, */*', 'User-Agent': UA, ...headers }, signal: AbortSignal.timeout(10000) });
-  let r;
-  try { r = await CHECKS[service](settings, get); }
-  catch (e) {
-    const msg = e.name === 'TimeoutError' ? 'Timed out' : e.message === 'fetch failed' ? 'Could not connect' + (e.cause && e.cause.code ? ' (' + e.cause.code + ')' : '') : e.message;
-    r = no(msg);
+async function testServiceKey(service, settings, optsOrFetch = {}) {
+  const fetchFn = typeof optsOrFetch === 'function' ? optsOrFetch : (optsOrFetch.fetchFn || fetch);
+  const timeoutMs = (typeof optsOrFetch === 'object' && optsOrFetch && optsOrFetch.timeoutMs) || 8000;
+  const fn = CHECKS[service];
+  if (!fn) return no('Unknown service: ' + service);
+  const get = async (url, headers = {}) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await fetchFn(url, { headers: { 'User-Agent': UA, ...headers }, signal: ctrl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    return await fn(settings || {}, get, fetchFn);
+  } catch (e) {
+    return no(e && e.name === 'AbortError' ? 'Timed out' : (e && e.message) || 'Connection failed');
   }
-  return { service, label: SERVICES[service], ...r };
 }
 
-module.exports = { testService, SERVICES };
+module.exports = { testService: testServiceKey, testServiceKey, SERVICES };

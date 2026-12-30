@@ -3,7 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
-const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { renderTemplate, findSidecars, buildAudioLangTag, buildVideoTag, formatRenameDate } = require('../core/file-ops');
+const { detectSourceFromText } = require('../core/quality');
+const { resolveEffectiveDest } = require('../core/destinations');
 const { learnedItem } = require('../core/learned-rules');
 const { splitSeasonMarker } = require('../core/season-marker');
 const { lookupTvmaze } = require('../core/free-lookups');
@@ -104,20 +106,34 @@ async function searchTmdbTv(series, year, settings, cache, fetchFn = fetch) {
   }
 }
 
-function buildTvDest(candidate, parsed, probe, settings) {
-  const destRoot = (settings.destinations && settings.destinations.tv) || '/media/TV';
-  const tpl = (settings.templates && settings.templates.tv) || '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{specTag}.{ext}';
+function buildTvDest(candidate, parsed, probe, settings, opts = {}) {
+  const destInfo = resolveEffectiveDest('tv', settings, {
+    series: candidate.series || parsed.series,
+    rootFolderHint: candidate.rootFolderHint || '',
+    manualDestRoot: opts.manualDestRoot || candidate.manualDestRoot || ''
+  }, opts.locationMemory);
+  const destRoot = destInfo.destRoot;
+  const tpl = (settings.templates && settings.templates.tv) || '{series}/{series} - {s00e00} - {epTitle}{audioLangTag}{videoTag} [{dt}].{ext}';
+  const srcTag = candidate.sourceTag || parsed.source || detectSourceFromText(opts.srcPath || '');
+  const audioLangs = (probe && probe.audioLangs) || [];
+  const audioFormat = (probe && probe.audioFormat) || '';
   const specs = [probe.vf, probe.vc, probe.ac].filter(Boolean).join(' ');
   const tokens = {
     series: candidate.series || parsed.series,
     year: candidate.year || parsed.year || 'Unknown',
     season2: String(candidate.season ?? parsed.season).padStart(2, '0'),
-    episode2: String(parsed.episode).padStart(2, '0'),
-    episodeEnd: parsed.episodeEnd || '',
+    episode2: String(candidate.episode ?? parsed.episode).padStart(2, '0'),
+    episodeEnd: candidate.episodeEnd !== undefined ? candidate.episodeEnd : (parsed.episodeEnd || ''),
     epTitle: candidate.epTitle || parsed.epTitle || `Episode ${parsed.episode}`,
     tmdbId: candidate.source === 'TMDB' ? (candidate.id || '') : '',
     tmdbTag: candidate.source === 'TMDB' && candidate.id ? ` {tmdb-${candidate.id}}` : '',
+    source: srcTag,
     hdr: probe.hdr || '',
+    audioLangs,
+    audioLangTag: buildAudioLangTag(audioLangs),
+    audioFormat,
+    videoTag: buildVideoTag({ vf: probe.vf, source: srcTag, vc: probe.vc, hdr: probe.hdr, audioFormat }),
+    dt: formatRenameDate(opts.now),
     audioTag: probe.audioTag || '',
     subTag: probe.subTag || '',
     vf: probe.vf || '',
@@ -129,7 +145,7 @@ function buildTvDest(candidate, parsed, probe, settings) {
   return path.join(destRoot, renderTemplate(tpl, tokens));
 }
 
-async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false, learned } = {}) {
+async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false, learned, arrClient, arrIndex, locationMemory } = {}) {
   const files = walkVideos(folderPath);
   const items = [];
   for (const srcPath of files) {
@@ -138,7 +154,30 @@ async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi 
     const sidecars = findSidecars(srcPath).map(s => path.basename(s.srcPath));
     const known = learned && learned('tv', parsed, srcPath);
     if (known) { items.push(learnedItem('tv', srcPath, parsed, probe, sidecars, known, buildTvDest(known, parsed, probe, settings))); continue; }
-    let candidates = await searchTmdbTv(parsed.series, parsed.year, settings, cache, fetchFn);
+    const arrHit = (arrClient && arrIndex) ? arrClient.matchFromIndex(arrIndex, { filePath: srcPath }) : null;
+    let candidates = [];
+    if (arrHit && arrHit.app === 'sonarr') {
+      candidates.push({
+        id: String(arrHit.tvdbId || arrHit.seriesId || ''),
+        source: 'Sonarr',
+        matchedByArr: 'sonarr',
+        seriesId: arrHit.seriesId,
+        series: arrHit.series || parsed.series,
+        year: arrHit.year || parsed.year || '',
+        season: arrHit.season ?? parsed.season,
+        episode: arrHit.episode ?? parsed.episode,
+        episodeEnd: arrHit.episodeEnd || parsed.episodeEnd || '',
+        epTitle: arrHit.epTitle || parsed.epTitle,
+        sourceTag: arrHit.source || detectSourceFromText(srcPath),
+        rootFolderHint: arrHit.rootFolderHint || '',
+        label: arrHit.series || parsed.series,
+        subtitle: `Matched by Sonarr (exact) · S${String(arrHit.season ?? parsed.season).padStart(2,'0')}E${String(arrHit.episode ?? parsed.episode).padStart(2,'0')}`,
+        posterUrl: '',
+        score: 100
+      });
+    }
+    const tmdbHits = await searchTmdbTv(parsed.series, parsed.year, settings, cache, fetchFn);
+    candidates = [...candidates, ...tmdbHits];
     if (!candidates.length) candidates = await lookupTvmaze(parsed, settings, cache, fetchFn);
     if (!candidates.length) {
       candidates = [{
@@ -163,8 +202,9 @@ async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi 
       usedOllama = d.usedOllama;
     }
     const picked = candidates[pickedIndex] || candidates[0];
-    const confidence = ((picked.source === 'TMDB' || (picked.source === 'TVmaze' && picked.score >= 85)) && parsed.hasExplicitEpisode) ? 'green' : (parsed.hasExplicitEpisode ? 'yellow' : 'red');
-    const destPath = buildTvDest(picked, parsed, probe, settings);
+    const confidence = (picked.source === 'Sonarr' || ((picked.source === 'TMDB' || (picked.source === 'TVmaze' && picked.score >= 85)) && parsed.hasExplicitEpisode)) ? 'green' : (parsed.hasExplicitEpisode ? 'yellow' : 'red');
+    const destInfo = resolveEffectiveDest('tv', settings, { series: picked.series || parsed.series, rootFolderHint: picked.rootFolderHint || '' }, locationMemory);
+    const destPath = buildTvDest(picked, parsed, probe, settings, { srcPath, locationMemory });
     items.push({
       id: 'tv-' + crypto.createHash('md5').update(srcPath).digest('hex').slice(0, 10),
       tab: 'tv',
@@ -178,7 +218,10 @@ async function scanTv(folderPath, settings, { cache, ai, fetchFn = fetch, useAi 
       sidecars,
       candidates: candidates.slice(0, 5),
       pickedIndex,
-      ollamaReason,
+      matchedByArr: picked.matchedByArr || '',
+      destInfo,
+      source: picked.sourceTag || detectSourceFromText(srcPath),
+      ollamaReason: picked.matchedByArr ? 'Matched by Sonarr (exact)' : ollamaReason,
       usedOllama
     });
   }

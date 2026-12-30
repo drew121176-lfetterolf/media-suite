@@ -2,7 +2,9 @@
 const path = require('path');
 const crypto = require('crypto');
 const { probeMedia } = require('../core/media-probe');
-const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { renderTemplate, findSidecars, buildAudioLangTag, buildVideoTag, formatRenameDate } = require('../core/file-ops');
+const { detectSourceFromText } = require('../core/quality');
+const { resolveEffectiveDest } = require('../core/destinations');
 const { learnedItem } = require('../core/learned-rules');
 const { lookupAnilistMovies, anilistLooksLikeTv } = require('../core/free-lookups');
 const { classifyAnimeFile, mismatchFor } = require('../core/anime-kind');
@@ -25,14 +27,22 @@ function parseAnimeMovieFilename(filePath) {
   return { ...ep, title: title || ep.series, year, edition: base.edition, isExtra: false };
 }
 
-function buildAnimeMovieDest(candidate, parsed, probe, settings) {
-  const destRoot = (settings.destinations && settings.destinations.animeMovies) || DEFAULT_SETTINGS.destinations.animeMovies;
+function buildAnimeMovieDest(candidate, parsed, probe, settings, opts = {}) {
+  const destInfo = resolveEffectiveDest('animeMovies', settings, {
+    title: candidate.title || parsed.title,
+    rootFolderHint: candidate.rootFolderHint || '',
+    manualDestRoot: opts.manualDestRoot || candidate.manualDestRoot || ''
+  }, opts.locationMemory);
+  const destRoot = destInfo.destRoot;
   const tpl = (settings.templates && settings.templates.animeMovies) || DEFAULT_SETTINGS.templates.animeMovies;
+  const srcTag = candidate.sourceTag || parsed.source || detectSourceFromText(opts.srcPath || '');
+  const audioLangs = (probe && probe.audioLangs) || [];
+  const audioFormat = (probe && probe.audioFormat) || '';
   const full = probe.audioTag || (parsed.dualInName ? ' [Dual Audio]' : parsed.dubInName ? ' [Dub]' : parsed.subInName ? ' [Sub]' : '');
   const audioTag = full.replace(/\s*\[EN\/JP\]/, '');
   const specs = [probe.vf, probe.vc].filter(Boolean).join(' ');
   const title = candidate.title || parsed.title;
-  const tmdbId = candidate.source === 'TMDB' ? (candidate.id || '') : '';
+  const tmdbId = candidate.tmdbId || (candidate.source === 'TMDB' ? (candidate.id || '') : '');
   const tokens = {
     title,
     year: candidate.year || parsed.year || 'Unknown',
@@ -43,7 +53,13 @@ function buildAnimeMovieDest(candidate, parsed, probe, settings) {
     tmdbId,
     tmdbTag: tmdbId ? ' {tmdb-' + tmdbId + '}' : '',
     edition: parsed.edition || '',
-    editionTag: parsed.edition ? ' {edition-' + parsed.edition + '}' : '',
+    editionTag: parsed.edition ? ' {' + parsed.edition + '}' : '',
+    source: srcTag,
+    audioLangs,
+    audioLangTag: buildAudioLangTag(audioLangs),
+    audioFormat,
+    videoTag: buildVideoTag({ vf: probe.vf, source: srcTag, vc: probe.vc, hdr: probe.hdr, audioFormat }),
+    dt: formatRenameDate(opts.now),
     audioTag,
     subTag: probe.subTag || '',
     vf: probe.vf || '', vc: probe.vc || '', hdr: probe.hdr || '', ac: probe.ac || '',

@@ -60,8 +60,9 @@ test('v1.0.2: test-key checks unsaved values and reports reasons', async () => {
   await withApp({ fetchFn }, async ({ call, app }) => {
     const s = { apiKeys: { tmdb: good, acoustid: good, comicvine: good }, metronUser: 'u', metronPassword: good, plex: { url: 'http://plex:32400', token: good } };
     const all = (await call('/api/test-key', { service: 'all', settings: s })).results;
-    assert.equal(all.length, 7);
-    for (const r of all) assert.equal(r.ok, r.service !== 'whisper', r.service + ': ' + r.message);
+    assert.equal(all.length, 12);
+    const orig7 = new Set(['tmdb','acoustid','comicvine','metron','plex','ollama','whisper']);
+    for (const r of all.filter(x => orig7.has(x.service))) assert.equal(r.ok, r.service !== 'whisper', r.service + ': ' + r.message);
     assert.equal(app.config.get().apiKeys.tmdb, '');
     const bad = await call('/api/test-key', { service: 'acoustid', settings: { apiKeys: { acoustid: fake() } } });
     assert.equal(bad.ok, false); assert.match(bad.message, /invalid API key/);
@@ -78,7 +79,7 @@ test('v1.0.2: token key and live preview', async () => {
     assert.deepEqual(p.unknown, []); assert.deepEqual(p.warnings, []);
     assert.ok(p.path.startsWith(DEFAULT_SETTINGS.destinations[t] + '/'));
   }
-  assert.equal(previewTemplate('animeMovies', '', '/media/X').path, '/media/X/Your Name (2016)/Your Name (2016) [Dual Audio] [1080p HEVC].mkv');
+  assert.match(previewTemplate('animeMovies', '', '/media/X').path, /\/media\/X\/Your Name \[2016\].*\/Your Name \[2016\] \[EN, JA\] \[1080p BluRay x265 DDP 5\.1\]/);
   const p = previewTemplate('anime', '{title} {s00e00} [{resolution}]{bogus}.{ext}', '/media/A');
   assert.deepEqual(p.unknown, ['{bogus}']);
   assert.equal(p.path, '/media/A/Hime-sama Goumon no Jikan desu S02E09 [1080p].mkv');
@@ -138,12 +139,12 @@ test('v1.0.2: AniList seasons, sequels, and cache; TVmaze fallback', async () =>
   const d = folder(['[Grp] Hoshi no Tabi 2nd Season - 03 [1080p].mkv', '[Grp] Hoshi no Tabi - 14 [1080p].mkv']);
   const items = await Anime.scanAnime(d, settings(), { cache, fetchFn: anilistMock(log) });
   const a = items.find(i => i.filename.includes('2nd')), b = items.find(i => i.filename.includes('14'));
-  assert.match(a.destPath, /Star Journey \(2020\)\/Season 02\/Star Journey - S02E03/);
+  assert.match(a.destPath, /Star Journey\/Star Journey - S02E03/);
   assert.match(b.destPath, /S02E02/);
   assert.equal(a.confidence, 'green'); assert.equal(a.candidates.length, 1);
   const n = log.length;
   const again = await Anime.scanAnime(d, { ...settings(), animeTitleLanguage: 'romaji' }, { cache, fetchFn: anilistMock(log) });
-  assert.equal(log.length, n); assert.match(again[0].destPath, /Hoshi no Tabi \(2020\)/);
+  assert.equal(log.length, n); assert.match(again[0].destPath, /Hoshi no Tabi\/Hoshi no Tabi - S02E/);
   // A sequel found directly walks back to the first season.
   const back = await Free.lookupAnilistTv({ series: 'Hoshi no Tabi', season: 1, episode: 1, absoluteEpisode: 13, hasExplicit: true }, settings(), null,
     async (u, i) => JSON.parse(i.body).variables.id ? json({ data: { Media: s1 } }) : json({ data: { Page: { media: [s2] } } }));
@@ -153,7 +154,7 @@ test('v1.0.2: AniList seasons, sequels, and cache; TVmaze fallback', async () =>
   const st = settings(); st.apiKeys.tmdb = fake();
   const [tv] = await Tv.scanTv(t, st, { cache, fetchFn: anilistMock() });
   assert.equal(tv.candidates[0].source, 'TVmaze'); assert.equal(tv.candidates[0].subtitle, 'Work');
-  assert.match(tv.destPath, /Severance \(2022\)\/Season 01\/Severance - S01E02 - Half Loop/);
+  assert.match(tv.destPath, /Severance\/Severance - S01E02 - Half Loop/);
   cache.close();
 });
 
@@ -169,7 +170,7 @@ test('v1.0.2: Anime TV vs Anime Movies classification and settings migration', a
   const items = await AnimeMovies.scanAnimeMovies(d, st, { fetchFn: anilistMock() });
   const m = items.find(i => i.filename.includes('Kimi'));
   assert.equal(m.confidence, 'green');
-  assert.equal(m.destPath, '/media/Anime Movies/Your Name (2016)/Your Name (2016) [Dual Audio].mkv');
+  assert.match(m.destPath, /Your Name \[2016\]\/Your Name \[2016\]/);
   assert.equal(items.find(i => i.filename.startsWith('Other')).candidates[0].source, 'TMDB');
   const ep = items.find(i => i.filename.includes('Hoshi'));
   assert.equal(ep.confidence, 'yellow'); assert.match(ep.ollamaReason, /Anime TV/);
@@ -181,7 +182,7 @@ test('v1.0.2: Anime TV vs Anime Movies classification and settings migration', a
   fs.writeFileSync(path.join(c, 'settings.json'), JSON.stringify({ destinations: { anime: '/media/Old' }, templates: { anime: '{series}.{ext}' } }));
   const got = new ConfigStore(c).get();
   assert.equal(got.destinations.anime, '/media/Old'); assert.equal(got.templates.anime, '{series}.{ext}');
-  assert.equal(got.destinations.animeMovies, '/media/Anime Movies'); assert.equal(got.settingsVersion, 2);
+  assert.equal(got.destinations.animeMovies, '/media/Media/Videos/Anime Movies'); assert.ok(got.settingsVersion >= 2);
 });
 
 test('v1.0.2: comics fall back from Comic Vine to Metron with Basic auth', async () => {
@@ -314,7 +315,7 @@ test('v1.0.2: learned matches come only from manual fixes', async () => {
     const next = (await scan()).find(i => i.filename.includes('S02E05'));
     assert.equal(lookups, 0); assert.equal(next.confidence, 'green');
     assert.equal(next.ollamaReason, 'Learned from your earlier fix');
-    assert.match(next.destPath, /Right Show \(2010\)\/Season 02/);
+    assert.match(next.destPath, /Right Show\/Right Show - S02E/);
 
     const ed = await call('/api/manual-edit', { itemId: next.id, fields: { season: '3' } });
     assert.equal(ed.rule.mapping.seasonOffset, 1);

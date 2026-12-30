@@ -3,7 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
-const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { renderTemplate, findSidecars, buildAudioLangTag, buildVideoTag, formatRenameDate } = require('../core/file-ops');
+const { detectSourceFromText } = require('../core/quality');
+const { resolveEffectiveDest } = require('../core/destinations');
 const { learnedItem } = require('../core/learned-rules');
 const { splitSeasonMarker } = require('../core/season-marker');
 const { lookupAnilistTv } = require('../core/free-lookups');
@@ -88,9 +90,13 @@ function parseAnimeFilename(filePath) {
   return { series, year: '', season, episode, episodeEnd, absoluteEpisode, seasonFromTitle, epTitle, hasExplicit, dualInName, dubInName, subInName, ext };
 }
 
-function buildAnimeDest(candidate, parsed, probe, settings) {
-  const destRoot = (settings.destinations && settings.destinations.anime) || '/media/Anime';
-  const tpl = (settings.templates && settings.templates.anime) || '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{audioTag}{subTag}{specTag}.{ext}';
+function buildAnimeDest(candidate, parsed, probe, settings, opts = {}) {
+  const destInfo = resolveEffectiveDest('anime', settings, { series: candidate.series || parsed.series, rootFolderHint: candidate.rootFolderHint || '', manualDestRoot: opts.manualDestRoot || candidate.manualDestRoot || '' }, opts.locationMemory);
+  const destRoot = destInfo.destRoot;
+  const tpl = (settings.templates && settings.templates.anime) || '{series}/{series} - {s00e00} - {epTitle}{audioLangTag}{videoTag} [{dt}].{ext}';
+  const srcTag = candidate.sourceTag || parsed.source || detectSourceFromText(opts.srcPath || '');
+  const audioLangs = (probe && probe.audioLangs) || [];
+  const audioFormat = (probe && probe.audioFormat) || '';
   const audioTag = probe.audioTag || (parsed.dualInName ? ' [Dual Audio]' : parsed.dubInName ? ' [Dub]' : parsed.subInName ? ' [Sub]' : '');
   const subTag = probe.subTag || '';
   const specs = [probe.vf, probe.vc].filter(Boolean).join(' ');
@@ -114,6 +120,12 @@ function buildAnimeDest(candidate, parsed, probe, settings) {
     ac: probe.ac || '',
     vf: probe.vf || '',
     vc: probe.vc || '',
+    source: srcTag,
+    audioLangs,
+    audioLangTag: buildAudioLangTag(audioLangs),
+    audioFormat,
+    videoTag: buildVideoTag({ vf: probe.vf, source: srcTag, vc: probe.vc, hdr: probe.hdr, audioFormat }),
+    dt: formatRenameDate(opts.now),
     specTag: specs ? ` [${specs}]` : '',
     ext: parsed.ext
   };

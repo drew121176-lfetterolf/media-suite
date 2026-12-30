@@ -12,8 +12,8 @@
     <div class="brand">
       <img src="/icon.png" alt="Media Suite" class="brand-icon" />
       <div>
-        <div class="brand-title">Media Suite <span class="ver">v1.0.2</span></div>
-        <div class="brand-sub">All-in-One Unraid 6-Tab Renamer &amp; Converter</div>
+        <div class="brand-title">Media Suite <span class="ver">v1.0.3-beta</span></div>
+        <div class="brand-sub">All-in-One Unraid Media Suite · FileBot Replacement + *arr &amp; Deluge</div>
       </div>
     </div>
 
@@ -22,6 +22,11 @@
       <span class="pill pill-conn" id="pillOllama">Ollama: ...</span>
       <span class="pill pill-conn" id="pillWhisper">Whisper: ...</span>
       <span class="pill pill-gcd" id="pillGcd">GCD: ...</span>
+      <span class="pill pill-conn" id="pillSonarr">Sonarr</span>
+      <span class="pill pill-conn" id="pillRadarr">Radarr</span>
+      <span class="pill pill-conn" id="pillLidarr">Lidarr</span>
+      <span class="pill pill-conn" id="pillDeluge">Deluge</span>
+      <span class="pill pill-conn" id="pillProwlarr">Prowlarr</span>
     </div>
 
     <div class="top-actions">
@@ -39,6 +44,11 @@
     <button class="tab" data-tab="animeMovies">Anime Movies</button>
     <button class="tab" data-tab="music">Music</button>
     <button class="tab" data-tab="comics">Comics</button>
+    <span class="tab-sep" aria-hidden="true"></span>
+    <button class="tab tab-arr" data-arr-tab="sonarr"><span class="dot dot-sonarr"></span>Sonarr</button>
+    <button class="tab tab-arr" data-arr-tab="radarr"><span class="dot dot-radarr"></span>Radarr</button>
+    <button class="tab tab-arr" data-arr-tab="lidarr"><span class="dot dot-lidarr"></span>Lidarr</button>
+    <button class="tab tab-arr" data-arr-tab="downloads"><span class="dot dot-deluge"></span>Downloads</button>
   </nav>
 
   <!-- MAIN 6-TAB SCAN WORKSPACE -->
@@ -62,6 +72,13 @@
         <label class="toggle tab-opt" data-for="music"><input type="checkbox" id="chkAlbumLock" /> Folder Album Lock</label>
         <label class="toggle tab-opt" data-for="comics"><input type="checkbox" id="chkSeriesLock" /> Folder Series Lock</label>
         <label class="toggle tab-opt" data-for="comics"><input type="checkbox" id="chkBarcode" checked /> Barcode Scan</label>
+        <div class="dest-mode-wrap" title="Per-tab output destination: Staging (default) or Library">
+          <span class="dest-mode-lbl">Output:</span>
+          <select id="selTabOutputMode" class="input input-sm">
+            <option value="staging">Staging</option>
+            <option value="library">Library</option>
+          </select>
+        </div>
         <button class="btn btn-success" id="btnApplyReady">Rename &amp; Move Ready (<span id="cntReady">0</span>)</button>
       </div>
     </section>
@@ -174,6 +191,89 @@
     </div>
   </section>
 
+
+  <!-- SONARR PAGE -->
+  <section class="panel-view hidden arr-page" id="viewSonarr">
+    <div class="panel-card">
+      <div class="arr-head">
+        <div class="arr-brand"><span class="arr-badge arr-badge-sonarr">S</span><div><h2>Sonarr</h2><div class="muted" id="sonarrSub">Not connected — configure in Settings</div></div></div>
+        <div class="inline">
+          <button class="btn btn-secondary btn-sm active" data-sonarr-sub="activity">Activity</button>
+          <button class="btn btn-secondary btn-sm" data-sonarr-sub="calendar">Calendar</button>
+          <button class="btn btn-secondary btn-sm" data-sonarr-sub="library">Library</button>
+          <button class="btn btn-secondary btn-sm" data-sonarr-sub="add">Add Series</button>
+          <button class="btn btn-primary btn-sm" id="btnSonarrRefresh">Refresh</button>
+        </div>
+      </div>
+      <div id="sonarrBody" class="arr-body"><div class="empty-state">Click Refresh or configure Sonarr in Settings &rarr; Connections.</div></div>
+    </div>
+  </section>
+
+  <!-- RADARR PAGE -->
+  <section class="panel-view hidden arr-page" id="viewRadarr">
+    <div class="panel-card">
+      <div class="arr-head">
+        <div class="arr-brand"><span class="arr-badge arr-badge-radarr">R</span><div><h2>Radarr</h2><div class="muted" id="radarrSub">Not connected — configure in Settings</div></div></div>
+        <div class="inline">
+          <button class="btn btn-secondary btn-sm active" data-radarr-sub="activity">Activity</button>
+          <button class="btn btn-secondary btn-sm" data-radarr-sub="calendar">Calendar</button>
+          <button class="btn btn-secondary btn-sm" data-radarr-sub="library">Library</button>
+          <button class="btn btn-secondary btn-sm" data-radarr-sub="add">Add Movie</button>
+          <button class="btn btn-primary btn-sm" id="btnRadarrRefresh">Refresh</button>
+        </div>
+      </div>
+      <div id="radarrBody" class="arr-body"><div class="empty-state">Click Refresh or configure Radarr in Settings &rarr; Connections.</div></div>
+    </div>
+  </section>
+
+  <!-- LIDARR PAGE -->
+  <section class="panel-view hidden arr-page" id="viewLidarr">
+    <div class="panel-card">
+      <div class="arr-head">
+        <div class="arr-brand"><span class="arr-badge arr-badge-lidarr">L</span><div><h2>Lidarr</h2><div class="muted" id="lidarrSub">Not connected — configure in Settings</div></div></div>
+        <div class="inline">
+          <button class="btn btn-secondary btn-sm active" data-lidarr-sub="activity">Activity</button>
+          <button class="btn btn-secondary btn-sm" data-lidarr-sub="calendar">Calendar</button>
+          <button class="btn btn-secondary btn-sm" data-lidarr-sub="library">Library</button>
+          <button class="btn btn-secondary btn-sm" data-lidarr-sub="add">Add Artist</button>
+          <button class="btn btn-primary btn-sm" id="btnLidarrRefresh">Refresh</button>
+        </div>
+      </div>
+      <div id="lidarrBody" class="arr-body"><div class="empty-state">Click Refresh or configure Lidarr in Settings &rarr; Connections.</div></div>
+    </div>
+  </section>
+
+  <!-- DOWNLOADS (DELUGE + PROWLARR HEALTH) PAGE -->
+  <section class="panel-view hidden arr-page" id="viewDownloads">
+    <div class="panel-card">
+      <div class="arr-head">
+        <div class="arr-brand"><span class="arr-badge arr-badge-deluge">D</span><div><h2>Downloads &middot; Deluge</h2><div class="muted" id="delugeSub">Only completed or paused (100%) torrents are processed</div></div></div>
+        <div class="inline">
+          <button class="filter-pill active" data-dl-filter="all">All (<span id="dlCntAll">0</span>)</button>
+          <button class="filter-pill" data-dl-filter="downloading">Downloading (<span id="dlCntDown">0</span>)</button>
+          <button class="filter-pill" data-dl-filter="completed">Completed (<span id="dlCntDone">0</span>)</button>
+          <button class="btn btn-primary btn-sm" id="btnDelugeRefresh">Refresh</button>
+        </div>
+      </div>
+      <div id="delugeTableWrap" class="arr-card" style="margin-bottom:14px">
+        <div class="empty-state">Click Refresh or configure Deluge in Settings &rarr; Connections.</div>
+      </div>
+      <div class="arr-grid-2">
+        <div class="arr-card" id="prowlarrHealthCard">
+          <div class="arr-card-head"><h3>Search Sites &middot; Prowlarr</h3><a id="btnOpenProwlarr" href="#" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open Prowlarr</a></div>
+          <div id="prowlarrHealthBody" class="muted">Configure Prowlarr in Settings &rarr; Connections to monitor indexer health.</div>
+        </div>
+        <div class="arr-card">
+          <h3>File Handling &amp; Quality Protection</h3>
+          <div class="muted" style="margin-bottom:8px">Default is <strong>Safe Move</strong> (copy &rarr; verify size &amp; SHA-256 checksum &rarr; delete source). Original is kept if anything fails. Lower-quality files move to Holding; replaced files move to Recycle.</div>
+          <label class="toggle"><input type="radio" name="dlMode" value="move" id="dlModeMove" checked /> Safe Move (copy, verify checksum, delete source) — Recommended</label>
+          <label class="toggle"><input type="radio" name="dlMode" value="hardlink" id="dlModeHardlink" /> Hardlink copy (optional, off by default)</label>
+          <label class="toggle"><input type="checkbox" id="dlAutoCheck" checked /> Check Deluge every 5 minutes for newly completed torrents</label>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- SETTINGS VIEW (ALL API KEYS ARE PLAIN type="text") -->
   <section class="panel-view hidden" id="viewSettings">
     <div class="panel-card">
@@ -185,7 +285,49 @@
         <div class="inline"><button class="btn btn-secondary" id="btnTestAll">Test All</button><button class="btn btn-primary" data-save>Save Settings</button><button class="btn btn-ghost" data-close-view>Back to Tabs</button></div>
       </div>
       <div class="settings-grid">
-        <div class="settings-box">
+        <div class="settings-box settings-box-wide">
+          <h3>Connections &middot; Sonarr, Radarr, Lidarr, Prowlarr &amp; Deluge</h3>
+          <p class="hint">Media Suite uses Sonarr, Radarr and Lidarr ONLY to identify downloads and hint at root folders — never for file naming. Media Suite replaces FileBot.</p>
+          <div class="conn-grid">
+            <div class="conn-card">
+              <h4><span class="dot dot-sonarr"></span>Sonarr</h4>
+              <label>URL <input type="text" id="setSonarrUrl" class="input" placeholder="http://192.168.50.87:8989" /></label>
+              <div class="field"><label>API Key (Plain Text)</label><div class="inline"><input type="text" id="setSonarrKey" class="input" /><button class="btn btn-secondary" data-test="sonarr">Test</button></div><div class="test-result" id="res-sonarr"></div></div>
+              <div class="field"><label>Webhook URL (Sonarr &rarr; Settings &rarr; Connect &rarr; Webhook)</label><div class="inline"><input type="text" id="whSonarr" class="input" readonly /><button class="btn btn-ghost btn-sm" data-copy="whSonarr">Copy</button></div></div>
+            </div>
+            <div class="conn-card">
+              <h4><span class="dot dot-radarr"></span>Radarr</h4>
+              <label>URL <input type="text" id="setRadarrUrl" class="input" placeholder="http://192.168.50.87:7878" /></label>
+              <div class="field"><label>API Key (Plain Text)</label><div class="inline"><input type="text" id="setRadarrKey" class="input" /><button class="btn btn-secondary" data-test="radarr">Test</button></div><div class="test-result" id="res-radarr"></div></div>
+              <div class="field"><label>Webhook URL</label><div class="inline"><input type="text" id="whRadarr" class="input" readonly /><button class="btn btn-ghost btn-sm" data-copy="whRadarr">Copy</button></div></div>
+            </div>
+            <div class="conn-card">
+              <h4><span class="dot dot-lidarr"></span>Lidarr</h4>
+              <label>URL <input type="text" id="setLidarrUrl" class="input" placeholder="http://192.168.50.87:8686" /></label>
+              <div class="field"><label>API Key (Plain Text)</label><div class="inline"><input type="text" id="setLidarrKey" class="input" /><button class="btn btn-secondary" data-test="lidarr">Test</button></div><div class="test-result" id="res-lidarr"></div></div>
+              <div class="field"><label>Webhook URL</label><div class="inline"><input type="text" id="whLidarr" class="input" readonly /><button class="btn btn-ghost btn-sm" data-copy="whLidarr">Copy</button></div></div>
+            </div>
+            <div class="conn-card">
+              <h4><span class="dot dot-prowlarr"></span>Prowlarr (Search Sites Health)</h4>
+              <label>URL <input type="text" id="setProwlarrUrl" class="input" placeholder="http://192.168.50.87:9696" /></label>
+              <div class="field"><label>API Key (Plain Text)</label><div class="inline"><input type="text" id="setProwlarrKey" class="input" /><button class="btn btn-secondary" data-test="prowlarr">Test</button></div><div class="test-result" id="res-prowlarr"></div></div>
+            </div>
+            <div class="conn-card">
+              <h4><span class="dot dot-deluge"></span>Deluge Web UI</h4>
+              <label>URL <input type="text" id="setDelugeUrl" class="input" placeholder="http://192.168.50.87:8112" /></label>
+              <div class="field"><label>Web Password (Plain Text)</label><div class="inline"><input type="text" id="setDelugePass" class="input" /><button class="btn btn-secondary" data-test="deluge">Test</button></div><div class="test-result" id="res-deluge"></div></div>
+              <label class="toggle"><input type="checkbox" id="setDelugeCompletedOnly" checked /> Only process completed / paused (100%) torrents</label>
+            </div>
+            <div class="conn-card">
+              <h4>Comics &middot; Metron &amp; Grayven</h4>
+              <label class="toggle"><input type="checkbox" id="setWriteMetronInfo" checked /> Write MetronInfo.xml alongside ComicInfo.xml in CBZ</label>
+              <label class="toggle"><input type="checkbox" id="setGrayvenFallback" /> Enable Grayven online GCD fallback when local GCD &amp; Metron have no hit</label>
+              <div class="hint">Metron rate limits enforced automatically: 20 req/min &amp; 5,000/day, Basic auth, Retry-After on 429.</div>
+            </div>
+          </div>
+        </div>
+
+                <div class="settings-box">
           <h3>AI Services (Sequential 1-at-a-Time GPU Queue)</h3>
           <label>Ollama URL <input type="text" id="setOllamaUrl" class="input" /></label>
           <div class="field"><label for="setOllamaModel">Ollama Vision Model</label><div class="inline"><input type="text" id="setOllamaModel" class="input" placeholder="" /><button class="btn btn-secondary" data-test="ollama">Test</button></div><div class="test-result" id="res-ollama"></div></div>
@@ -242,6 +384,51 @@
         <div class="inline" style="justify-content:space-between"><h3>Learned Matches</h3><button class="btn btn-secondary btn-sm" id="btnClearRules">Clear All</button></div>
         <label class="toggle"><input type="checkbox" id="setLearn" /> Remember my fixes and reuse them on future scans</label>
         <div id="rulesList"></div>
+        <div class="settings-box">
+          <h3>Path Mappings (Deluge &harr; Unraid)</h3>
+          <p class="hint">Maps Deluge container paths into Media Suite paths. Separate shares are preserved.</p>
+          <div id="pathMappingsList"></div>
+          <button class="btn btn-secondary btn-sm" id="btnAddPathMap" style="margin-top:8px">+ Add Path Mapping</button>
+        </div>
+
+        <div class="settings-box">
+          <h3>Quality Protection &amp; Output Mode</h3>
+          <label class="toggle"><input type="checkbox" id="setQpEnabled" checked /> Protect better existing files (never overwrite higher quality)</label>
+          <div class="field"><label>Holding Folder (lower-quality incoming files)</label><div class="inline"><input type="text" id="setQpHolding" class="input" /><button class="btn btn-secondary btn-sm" data-browse="setQpHolding">Browse</button></div></div>
+          <div class="field"><label>Recycle Folder (replaced files when upgrading)</label><div class="inline"><input type="text" id="setQpRecycle" class="input" /><button class="btn btn-secondary btn-sm" data-browse="setQpRecycle">Browse</button></div></div>
+          <h4 style="margin-top:10px">Per-Tab Destination Mode (Staging default)</h4>
+          <div class="outmode-grid">
+            <label>Movies <select id="setOutMovies" class="input input-sm"><option value="staging">Staging (_Movie)</option><option value="library">Library</option></select></label>
+            <label>TV Series <select id="setOutTv" class="input input-sm"><option value="staging">Staging (_TV)</option><option value="library">Library</option></select></label>
+            <label>Anime TV <select id="setOutAnime" class="input input-sm"><option value="staging">Staging (_TV)</option><option value="library">Library</option></select></label>
+            <label>Anime Movies <select id="setOutAnimeMovies" class="input input-sm"><option value="staging">Staging (_Movie)</option><option value="library">Library</option></select></label>
+            <label>Music <select id="setOutMusic" class="input input-sm"><option value="staging">Staging (_Music)</option><option value="library">Library</option></select></label>
+            <label>Comics <select id="setOutComics" class="input input-sm"><option value="staging">Staging (_Comics)</option><option value="library">Library</option></select></label>
+          </div>
+        </div>
+
+        <div class="settings-box settings-box-wide">
+          <h3>Settings Backup &amp; Restore</h3>
+          <div class="inline" style="margin-bottom:10px">
+            <button class="btn btn-primary btn-sm" id="btnBackupNow">Backup Now</button>
+            <button class="btn btn-secondary btn-sm" id="btnBackupRefresh">Refresh List</button>
+            <span class="hint" id="backupMsg"></span>
+          </div>
+          <div class="conn-grid">
+            <div>
+              <div class="field"><label>Backup Folder</label><div class="inline"><input type="text" id="setBackupDir" class="input" placeholder="/media/appdata/media-suite-backups" /><button class="btn btn-secondary btn-sm" data-browse="setBackupDir">Browse</button></div></div>
+              <label class="toggle"><input type="checkbox" id="setBackupAuto" checked /> Nightly automatic backup</label>
+              <label>Keep backups for <div class="inline"><input type="text" id="setBackupKeep" class="input" style="width:110px" value="7" placeholder="7 or forever" /><span class="hint">days (or type <code>forever</code>)</span></div></label>
+              <label class="toggle"><input type="checkbox" id="setBackupKeys" checked /> Include API keys &amp; passwords in backups</label>
+              <label class="toggle"><input type="checkbox" id="setBackupGcd" /> Include GCD SQLite database (excluded by default — large file)</label>
+            </div>
+            <div>
+              <h4>Saved Backups (Restore from file)</h4>
+              <div id="backupList" class="backup-list"><div class="hint">No backups listed yet.</div></div>
+            </div>
+          </div>
+        </div>
+
       </div>
       <div class="settings-box" style="margin-top:14px" id="tplSection">
         <h3>FileBot-Style Naming Templates &amp; Destinations</h3>
@@ -302,5 +489,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/app.js"></script>
+  <script src="/v103.js"></script>
 </body>
 </html>

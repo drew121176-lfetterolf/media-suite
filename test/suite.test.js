@@ -239,7 +239,7 @@ test('End-to-End HTTP API: all 5 tabs, Top-5 Override, Sidecars, Move + Cleanup 
     // 1. Health, status, and icon.png
     const health = await (await fetch(base + '/api/health')).json();
     assert.equal(health.ok, true);
-    assert.equal(health.version, '1.0.2');
+    assert.equal(health.version, '1.0.3');
 
     const iconRes = await fetch(base + '/icon.png');
     assert.equal(iconRes.status, 200);
@@ -270,7 +270,7 @@ test('End-to-End HTTP API: all 5 tabs, Top-5 Override, Sidecars, Move + Cleanup 
     assert.equal(movScan.count, 1);
     assert.equal(movScan.items[0].candidates.length, 2);
     assert.equal(movScan.items[0].sidecars.includes('Dune.2021.2160p.en.forced.srt'), true);
-    assert.match(movScan.items[0].destPath, /Dune \(2021\) \{tmdb-438631\}/);
+    assert.match(movScan.items[0].destPath, /Dune \[2021\] \{tmdb-438631\}/);
 
     // 4. 1-Click Override to candidate #2 (Dune 1984) -> destPath updates immediately!
     const ov = await (await fetch(base + '/api/override', {
@@ -279,7 +279,7 @@ test('End-to-End HTTP API: all 5 tabs, Top-5 Override, Sidecars, Move + Cleanup 
       body: JSON.stringify({ itemId: movScan.items[0].id, candidateIndex: 1 })
     })).json();
     assert.equal(ov.item.pickedIndex, 1);
-    assert.match(ov.item.destPath, /Dune \(1984\) \{tmdb-841\}/);
+    assert.match(ov.item.destPath, /Dune \[1984\] \{tmdb-841\}/);
 
     // Override back to #0 (2021) before apply
     await fetch(base + '/api/override', {
@@ -318,7 +318,7 @@ test('End-to-End HTTP API: all 5 tabs, Top-5 Override, Sidecars, Move + Cleanup 
         body: JSON.stringify({ tab, path: dir })
       })).json();
       assert.equal(r.count, 1, `${tab} scan should find 1 fixture`);
-      if (tab === 'anime') assert.match(r.items[0].destPath, /S02E04.*\[Dual Audio\]/);
+      if (tab === 'anime') assert.match(r.items[0].destPath, /Frieren\/Frieren - S02E04/);
       if (tab === 'comics') assert.match(r.items[0].destPath, /Amazing Spider-Man - 300/);
     }
 

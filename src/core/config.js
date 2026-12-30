@@ -1,11 +1,14 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { DEFAULT_PATH_MAPPINGS } = require('./path-map');
+const { DEFAULT_STAGING_PATHS, DEFAULT_LIBRARY_PATHS, VIDEOS_ROOT } = require('./destinations');
+const { DEFAULT_BACKUP_DIR } = require('./backup');
 
 const DEFAULT_SETTINGS = {
   ollamaUrl: process.env.OLLAMA_URL || 'http://192.168.50.87:11434',
   ollamaModel: process.env.OLLAMA_MODEL || 'qwen2.5vl:3b',
-  ollamaNumCtx: process.env.OLLAMA_NUM_CTX || '', // optional; empty = don't send options.num_ctx
+  ollamaNumCtx: process.env.OLLAMA_NUM_CTX || '',
   whisperUrl: process.env.WHISPER_URL || 'http://192.168.50.87:9000',
   apiKeys: {
     tmdb: '',
@@ -15,10 +18,49 @@ const DEFAULT_SETTINGS = {
   },
   metronUser: '',
   metronPassword: '',
-  animeTitleLanguage: 'english', // 'english' | 'romaji'
+  writeMetronInfo: true,
+  grayvenFallback: false,
+  arr: {
+    sonarr: { url: 'http://192.168.50.87:8989', apiKey: '' },
+    radarr: { url: 'http://192.168.50.87:7878', apiKey: '' },
+    lidarr: { url: 'http://192.168.50.87:8686', apiKey: '' },
+    prowlarr: { url: 'http://192.168.50.87:9696', apiKey: '' }
+  },
+  arrOptions: {
+    identifyFromArr: true,
+    readQueuesAndHistory: true,
+    acceptWebhooks: true,
+    showMatchedBadge: true,
+    triggerRescanAfterMove: true,
+    aiCheckUnableToImport: true,
+    askBeforeSendingMatch: true
+  },
+  deluge: {
+    url: 'http://192.168.50.87:8112',
+    password: '',
+    onlyProcessCompleted: true,
+    autoCheck: true,
+    checkIntervalMin: 5,
+    autoAddReady: true,
+    autoRenameGreen: false
+  },
+  pathMappings: structuredClone(DEFAULT_PATH_MAPPINGS),
+  qualityProtection: {
+    enabled: true,
+    holdingDir: '/media/Video Editing/Needs To Be Edited/_Holding',
+    recycleDir: '/media/Video Editing/Needs To Be Edited/_Recycle'
+  },
+  backup: {
+    dir: DEFAULT_BACKUP_DIR,
+    autoEnabled: true,
+    keepDays: 7,
+    includeApiKeys: true,
+    includeGcdDb: false
+  },
+  animeTitleLanguage: 'english',
   learnMatches: true,
-  freeLookups: true, // AniList + TVmaze (no keys needed)
-  gcdDbPath: '', // empty = <config>/gcd.db
+  freeLookups: true,
+  gcdDbPath: '',
   gcdImportDir: '',
   dockerAutoStart: {
     enabled: true,
@@ -37,7 +79,7 @@ const DEFAULT_SETTINGS = {
     startHour: 18,
     endHour: 23
   },
-  mode: 'move', // 'move' | 'hardlink'
+  mode: 'move', // default MOVE (copy -> verify size & checksum -> delete); 'hardlink' optional and OFF by default
   cleanupEmptyFolders: true,
   cleanupJunkFiles: true,
   junkFilenames: ['Thumbs.db', '.DS_Store', 'desktop.ini', 'sample.mkv'],
@@ -47,22 +89,25 @@ const DEFAULT_SETTINGS = {
   comicBarcodeScan: true,
   writeComicInfo: true,
   writeAudioTags: false,
-  cbrBackupMode: 'delete', // 'delete' | 'keep' | 'backup'
+  cbrBackupMode: 'delete',
   cbrBackupDir: '/media/_CBR_Backup',
-  destinations: {
-    movies: '/media/Movies',
-    tv: '/media/TV',
-    anime: '/media/Anime', // Anime TV (key kept so older clients keep working)
-    animeMovies: '/media/Anime Movies',
-    music: '/media/Music',
-    comics: '/media/Comics'
+  outputMode: {
+    movies: 'staging',
+    tv: 'staging',
+    anime: 'staging',
+    animeMovies: 'staging',
+    music: 'staging',
+    comics: 'staging'
   },
+  stagingPaths: { ...DEFAULT_STAGING_PATHS },
+  libraryVideosRoot: VIDEOS_ROOT,
+  destinations: { ...DEFAULT_LIBRARY_PATHS },
   templates: {
-    movies: '{title} ({year}){tmdbTag}/{title} ({year}){editionTag}{specTag}.{ext}',
-    tv: '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{specTag}.{ext}',
-    anime: '{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{audioTag}{subTag}{specTag}.{ext}',
-    animeMovies: '{title} ({year})/{title} ({year}){audioTag}{specTag}.{ext}',
-    music: '{artist}/{album} ({year})/{discDir}{track2} - {title}.{ext}',
+    movies: '{title} [{year}]{tmdbTag}/{title} [{year}]{editionTag}{audioLangTag}{videoTag} [{dt}].{ext}',
+    tv: '{series}/{series} - {s00e00} - {epTitle}{audioLangTag}{videoTag} [{dt}].{ext}',
+    anime: '{series}/{series} - {s00e00} - {epTitle}{audioLangTag}{videoTag} [{dt}].{ext}',
+    animeMovies: '{title} [{year}]{tmdbTag}/{title} [{year}]{editionTag}{audioLangTag}{videoTag} [{dt}].{ext}',
+    music: '{artist}/{album}/{title} [{year}]{khzTag}.{ext}',
     comics: '{series} - {issue} ({publisher}) - {date}.{ext}'
   }
 };
@@ -80,17 +125,17 @@ function deepMerge(target, source) {
   return out;
 }
 
-// v1.0.2 migration: the single "Anime" tab became "Anime TV".
-// The internal key stays "anime" so saved settings and the v1.0.0 Android app keep working;
-// an "animeTv" alias is folded into it, and the new Anime Movies entries are filled in.
 function migrateSettings(raw) {
   const out = structuredClone(raw && typeof raw === 'object' ? raw : {});
-  for (const group of [out.destinations, out.templates, out.plex && out.plex.sections]) {
+  for (const group of [out.destinations, out.templates, out.outputMode, out.stagingPaths, out.plex && out.plex.sections]) {
     if (group && typeof group === 'object' && group.animeTv !== undefined) {
       if (group.anime === undefined) group.anime = group.animeTv;
       delete group.animeTv;
     }
   }
+  // Drop any legacy "follow *arr naming" setting; Media Suite always owns naming
+  if (out.namingMode !== undefined) delete out.namingMode;
+  if (out.arrOptions && out.arrOptions.followArrNaming !== undefined) delete out.arrOptions.followArrNaming;
   return out;
 }
 
@@ -107,11 +152,11 @@ class ConfigStore {
       if (fs.existsSync(this.filePath)) {
         const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
         const merged = deepMerge(structuredClone(DEFAULT_SETTINGS), migrateSettings(raw));
-        merged.settingsVersion = 2;
+        merged.settingsVersion = 3;
         return merged;
       }
     } catch {}
-    return { ...structuredClone(DEFAULT_SETTINGS), settingsVersion: 2 };
+    return { ...structuredClone(DEFAULT_SETTINGS), settingsVersion: 3 };
   }
 
   get() {
@@ -119,11 +164,17 @@ class ConfigStore {
   }
 
   update(patch) {
-    this.settings = deepMerge(this.settings, migrateSettings(patch));
+    return this.save(patch);
+  }
+
+  save(patch) {
+    const cleaned = migrateSettings(patch);
+    this.settings = deepMerge(this.settings, cleaned);
+    this.settings.settingsVersion = 3;
     fs.mkdirSync(this.configDir, { recursive: true });
     fs.writeFileSync(this.filePath, JSON.stringify(this.settings, null, 2), 'utf8');
     return this.settings;
   }
 }
 
-module.exports = { migrateSettings, DEFAULT_SETTINGS, ConfigStore, deepMerge };
+module.exports = { DEFAULT_SETTINGS, ConfigStore, deepMerge, migrateSettings };

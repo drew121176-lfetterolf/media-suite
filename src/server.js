@@ -18,6 +18,12 @@ const { applyRenamePlan, undoBatch, refreshPlexLibrary } = require('./core/file-
 const { scanCbrFolder, convertCbrBatch } = require('./core/cbr-converter');
 const { scanDuplicates } = require('./core/duplicates');
 const { writeAudioTags } = require('./core/media-probe');
+const { ArrClient } = require('./core/arr-client');
+const { DelugeClient } = require('./core/deluge-client');
+const { LocationMemory, listVideoLibraryFolders, VIDEOS_ROOT, MUSIC_LIBRARY_ROOT, COMICS_LIBRARY_ROOT } = require('./core/destinations');
+const { BackupManager } = require('./core/backup');
+const { mapPath } = require('./core/path-map');
+const { writeMetronInfoToCbz } = require('./comics/metroninfo-writer');
 
 const Movies = require('./tabs/movies');
 const Tv = require('./tabs/tv');
@@ -63,12 +69,12 @@ function sendJson(res, status, data) {
   res.end(buf);
 }
 
-function recalcDest(item, candidate, settings) {
-  if (item.tab === 'movies') return Movies.buildMovieDest(candidate, item.parsed, item.probe || {}, settings);
-  if (item.tab === 'tv') return Tv.buildTvDest(candidate, item.parsed, item.probe || {}, settings);
-  if (item.tab === 'anime') return Anime.buildAnimeDest(candidate, item.parsed, item.probe || {}, settings);
-  if (item.tab === 'animeMovies') return AnimeMovies.buildAnimeMovieDest(candidate, item.parsed, item.probe || {}, settings);
-  if (item.tab === 'music') return Music.buildMusicDest(candidate, item.parsed, settings);
+function recalcDest(item, candidate, settings, opts = {}) {
+  if (item.tab === 'movies') return Movies.buildMovieDest(candidate, item.parsed, item.probe || {}, settings, { ...opts, srcPath: item.srcPath });
+  if (item.tab === 'tv') return Tv.buildTvDest(candidate, item.parsed, item.probe || {}, settings, { ...opts, srcPath: item.srcPath });
+  if (item.tab === 'anime') return Anime.buildAnimeDest(candidate, item.parsed, item.probe || {}, settings, { ...opts, srcPath: item.srcPath });
+  if (item.tab === 'animeMovies') return AnimeMovies.buildAnimeMovieDest(candidate, item.parsed, item.probe || {}, settings, { ...opts, srcPath: item.srcPath });
+  if (item.tab === 'music') return Music.buildMusicDest(candidate, item.parsed, settings, item.probe || {});
   if (item.tab === 'comics') return buildComicDest(candidate, item.srcPath, settings);
   return item.destPath;
 }
@@ -86,6 +92,11 @@ function createApp(opts = {}) {
   const ai = new AiClient(gpuQueue, fetchFn);
   const comicScanner = new ComicScanner(configDir, { gcdDbPath: config.get().gcdDbPath, fetchFn, paceMs: opts.comicPaceMs });
   const gcdImport = new GcdImporter({ configDir, mediaRoot, config, scanner: comicScanner });
+  const arrClient = new ArrClient({ configDir, fetchFn });
+  const delugeClient = new DelugeClient({ fetchFn });
+  const locationMemory = new LocationMemory(configDir);
+  const backupManager = new BackupManager({ configStore: config, rules, locationMemory, version: VERSION });
+  if (!opts.skipConnectivity) backupManager.startScheduler();
   const docker = new DockerControl({ getSettings: () => config.get(), fetchFn, ...(opts.docker || {}) });
 
   const scanStore = new Map(); // itemId -> item
@@ -97,7 +108,7 @@ function createApp(opts = {}) {
       const pathname = u.pathname;
 
       // Static icon & public files
-      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/icon.png')) {
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/icon.png')) {
         const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         let filePath = path.join(publicDir, rel);
         if (rel === 'icon.png' && !fs.existsSync(filePath)) {
@@ -237,11 +248,15 @@ function createApp(opts = {}) {
 
         let items = [];
         const learned = settings.learnMatches === false ? null : (t, p, f) => rules.find(t, p, f);
-        if (tab === 'movies') items = await Movies.scanMovies(folderPath, settings, { cache, ai, fetchFn, useAi, learned });
-        else if (tab === 'tv') items = await Tv.scanTv(folderPath, settings, { cache, ai, fetchFn, useAi, learned });
-        else if (tab === 'anime') items = await Anime.scanAnime(folderPath, settings, { cache, ai, fetchFn, useAi, learned });
-        else if (tab === 'animeMovies') items = await AnimeMovies.scanAnimeMovies(folderPath, settings, { cache, ai, fetchFn, useAi, learned });
-        else if (tab === 'music') items = await Music.scanMusic(folderPath, settings, { cache, ai, fetchFn, learned });
+        let arrIndex = null;
+        if (settings.arrOptions && settings.arrOptions.identifyFromArr !== false && !opts.skipConnectivity) {
+          try { arrIndex = await arrClient.buildIdentificationIndex(settings.arr || {}); } catch {}
+        }
+        if (tab === 'movies') items = await Movies.scanMovies(folderPath, settings, { cache, ai, fetchFn, useAi, learned, arrClient, arrIndex, locationMemory });
+        else if (tab === 'tv') items = await Tv.scanTv(folderPath, settings, { cache, ai, fetchFn, useAi, learned, arrClient, arrIndex, locationMemory });
+        else if (tab === 'anime') items = await Anime.scanAnime(folderPath, settings, { cache, ai, fetchFn, useAi, learned, arrClient, arrIndex, locationMemory });
+        else if (tab === 'animeMovies') items = await AnimeMovies.scanAnimeMovies(folderPath, settings, { cache, ai, fetchFn, useAi, learned, arrClient, arrIndex, locationMemory });
+        else if (tab === 'music') items = await Music.scanMusic(folderPath, settings, { cache, ai, fetchFn, learned, arrClient, arrIndex, locationMemory });
         else if (tab === 'comics') items = await comicScanner.scan(folderPath, settings, { cache, ai, useAi, learned });
         else return sendJson(res, 400, { error: 'Unknown tab: ' + tab });
 
@@ -330,6 +345,18 @@ function createApp(opts = {}) {
           const cand = orig && orig.candidates && orig.candidates[orig.pickedIndex || 0];
           if (tab === 'comics' && cand) {
             await comicScanner.writeComicInfoIfEnabled(op.destPath, cand, settings);
+            if (settings.writeMetronInfo !== false) {
+              await writeMetronInfoToCbz(op.destPath, {
+                series: cand.series, issue: cand.issue, publisher: cand.publisher,
+                coverDate: cand.date, metronId: cand.metronId || '', comicvineId: cand.comicvineId || '', gcdId: cand.gcdId || ''
+              });
+            }
+          }
+          // Remember library destination for future episodes/movies
+          const outMode = (settings.outputMode && settings.outputMode[tab]) || 'staging';
+          if (outMode === 'library' && op.status !== 'held' && cand && (cand.series || cand.title) && tab !== 'music' && tab !== 'comics') {
+            const folderRoot = path.dirname(path.dirname(op.destPath));
+            locationMemory.remember(cand.series || cand.title, folderRoot, tab);
           } else if (tab === 'music' && cand && settings.writeAudioTags) {
             await writeAudioTags(op.destPath, {
               artist: cand.artist,
@@ -340,7 +367,22 @@ function createApp(opts = {}) {
           }
         }
         const plex = await refreshPlexLibrary(settings, tab, fetchFn);
-        return sendJson(res, 200, { ...result, plex });
+        let arrRescan = { triggered: false };
+        if (result.applied > 0 && settings.arrOptions && settings.arrOptions.triggerRescanAfterMove !== false && !opts.skipConnectivity) {
+          try {
+            if ((tab === 'tv' || tab === 'anime') && settings.arr && settings.arr.sonarr && settings.arr.sonarr.url && settings.arr.sonarr.apiKey) {
+              await arrClient.triggerSonarrRescan(settings.arr.sonarr);
+              arrRescan = { triggered: true, app: 'sonarr' };
+            } else if ((tab === 'movies' || tab === 'animeMovies') && settings.arr && settings.arr.radarr && settings.arr.radarr.url && settings.arr.radarr.apiKey) {
+              await arrClient.triggerRadarrRescan(settings.arr.radarr);
+              arrRescan = { triggered: true, app: 'radarr' };
+            } else if (tab === 'music' && settings.arr && settings.arr.lidarr && settings.arr.lidarr.url && settings.arr.lidarr.apiKey) {
+              await arrClient.triggerLidarrRescan(settings.arr.lidarr);
+              arrRescan = { triggered: true, app: 'lidarr' };
+            }
+          } catch (e) { arrRescan = { triggered: false, error: e.message }; }
+        }
+        return sendJson(res, 200, { ...result, plex, arrRescan });
       }
 
       if (req.method === 'GET' && pathname === '/api/undo') {
@@ -449,6 +491,149 @@ function createApp(opts = {}) {
         return;
       }
 
+
+      // --- v1.0.3: Library Destinations & Manual Folder Override ---
+      if (req.method === 'GET' && pathname === '/api/destinations/library-folders') {
+        const s = config.get();
+        const videosRoot = s.libraryVideosRoot || VIDEOS_ROOT;
+        return sendJson(res, 200, {
+          videosRoot,
+          videoFolders: listVideoLibraryFolders(videosRoot),
+          musicRoot: MUSIC_LIBRARY_ROOT,
+          comicsRoot: COMICS_LIBRARY_ROOT,
+          remembered: locationMemory.exportAll()
+        });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/destinations/override') {
+        const body = await readJsonBody(req);
+        const item = scanStore.get(body.itemId);
+        if (!item) return sendJson(res, 404, { error: 'Item not found in current scan' });
+        const folderPath = String(body.folderPath || '').trim();
+        if (!folderPath) return sendJson(res, 400, { error: 'folderPath is required' });
+        const settings = config.get();
+        const cand = (item.candidates && item.candidates[item.pickedIndex || 0]) || {};
+        cand.manualDestRoot = folderPath;
+        item.destPath = recalcDest(item, cand, settings, { manualDestRoot: folderPath, locationMemory });
+        item.destInfo = { mode: 'library', destRoot: folderPath, folderName: path.posix.basename(folderPath), reason: 'Manually selected', needsConfirm: false };
+        scanStore.set(item.id, item);
+        return sendJson(res, 200, { item });
+      }
+
+      // --- v1.0.3: Sonarr / Radarr / Lidarr / Prowlarr APIs ---
+      if (req.method === 'GET' && pathname === '/api/arr/sonarr/overview') {
+        const data = await arrClient.getSonarrOverview((config.get().arr || {}).sonarr || {});
+        return sendJson(res, 200, data);
+      }
+      if (req.method === 'GET' && pathname === '/api/arr/sonarr/lookup') {
+        const results = await arrClient.lookupSonarr((config.get().arr || {}).sonarr || {}, u.searchParams.get('term') || '');
+        return sendJson(res, 200, { results: Array.isArray(results) ? results : [] });
+      }
+      if (req.method === 'POST' && pathname === '/api/arr/sonarr/add') {
+        const body = await readJsonBody(req);
+        const added = await arrClient.addSonarrSeries((config.get().arr || {}).sonarr || {}, body);
+        return sendJson(res, 200, { ok: true, series: added });
+      }
+      if (req.method === 'POST' && pathname === '/api/arr/sonarr/rescan') {
+        const body = await readJsonBody(req);
+        const cmd = await arrClient.triggerSonarrRescan((config.get().arr || {}).sonarr || {}, body.seriesId);
+        return sendJson(res, 200, { ok: true, command: cmd });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/arr/radarr/overview') {
+        const data = await arrClient.getRadarrOverview((config.get().arr || {}).radarr || {});
+        return sendJson(res, 200, data);
+      }
+      if (req.method === 'GET' && pathname === '/api/arr/radarr/lookup') {
+        const results = await arrClient.lookupRadarr((config.get().arr || {}).radarr || {}, u.searchParams.get('term') || '');
+        return sendJson(res, 200, { results: Array.isArray(results) ? results : [] });
+      }
+      if (req.method === 'POST' && pathname === '/api/arr/radarr/add') {
+        const body = await readJsonBody(req);
+        const added = await arrClient.addRadarrMovie((config.get().arr || {}).radarr || {}, body);
+        return sendJson(res, 200, { ok: true, movie: added });
+      }
+      if (req.method === 'POST' && pathname === '/api/arr/radarr/rescan') {
+        const body = await readJsonBody(req);
+        const cmd = await arrClient.triggerRadarrRescan((config.get().arr || {}).radarr || {}, body.movieId);
+        return sendJson(res, 200, { ok: true, command: cmd });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/arr/lidarr/overview') {
+        const data = await arrClient.getLidarrOverview((config.get().arr || {}).lidarr || {});
+        return sendJson(res, 200, data);
+      }
+      if (req.method === 'GET' && pathname === '/api/arr/lidarr/lookup') {
+        const results = await arrClient.lookupLidarr((config.get().arr || {}).lidarr || {}, u.searchParams.get('term') || '');
+        return sendJson(res, 200, { results: Array.isArray(results) ? results : [] });
+      }
+      if (req.method === 'POST' && pathname === '/api/arr/lidarr/add') {
+        const body = await readJsonBody(req);
+        const added = await arrClient.addLidarrArtist((config.get().arr || {}).lidarr || {}, body);
+        return sendJson(res, 200, { ok: true, artist: added });
+      }
+      if (req.method === 'POST' && pathname === '/api/arr/lidarr/rescan') {
+        const body = await readJsonBody(req);
+        const cmd = await arrClient.triggerLidarrRescan((config.get().arr || {}).lidarr || {}, body.artistId);
+        return sendJson(res, 200, { ok: true, command: cmd });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/arr/prowlarr/health') {
+        const data = await arrClient.getProwlarrHealth((config.get().arr || {}).prowlarr || {});
+        return sendJson(res, 200, data);
+      }
+
+      // --- v1.0.3: Webhooks (Grab & Import Events) ---
+      if (req.method === 'POST' && (pathname === '/api/webhook/sonarr' || pathname === '/api/webhook/radarr' || pathname === '/api/webhook/lidarr')) {
+        const appName = pathname.split('/').pop();
+        const body = await readJsonBody(req);
+        const recorded = arrClient.recordWebhook(appName, body);
+        return sendJson(res, 200, { ok: true, recorded });
+      }
+      if (req.method === 'GET' && pathname === '/api/webhooks') {
+        const appName = u.searchParams.get('app') || '';
+        return sendJson(res, 200, { events: arrClient.getRecentWebhooks(appName, 50) });
+      }
+
+      // --- v1.0.3: Deluge Downloads + Prowlarr Health ---
+      if (req.method === 'GET' && pathname === '/api/deluge/torrents') {
+        const s = config.get();
+        let arrIndex = null;
+        try { arrIndex = await arrClient.buildIdentificationIndex(s.arr || {}); } catch {}
+        const torrents = await delugeClient.getTorrents(s.deluge || {}, s.pathMappings, arrIndex);
+        let prowlarr = null;
+        if (s.arr && s.arr.prowlarr && s.arr.prowlarr.url && s.arr.prowlarr.apiKey) {
+          prowlarr = await arrClient.getProwlarrHealth(s.arr.prowlarr).catch(e => ({ ok: false, error: e.message }));
+        }
+        return sendJson(res, 200, { ok: true, torrents, prowlarr });
+      }
+
+      // --- v1.0.3: Path Mapping Test ---
+      if (req.method === 'POST' && pathname === '/api/path-map/test') {
+        const body = await readJsonBody(req);
+        const mappings = Array.isArray(body.pathMappings) ? body.pathMappings : config.get().pathMappings;
+        return sendJson(res, 200, {
+          input: body.path || '',
+          mapped: mapPath(body.path || '', mappings, { toContainer: body.toContainer !== false })
+        });
+      }
+
+      // --- v1.0.3: Settings Backup & Restore ---
+      if (req.method === 'GET' && pathname === '/api/backup/list') {
+        const dir = u.searchParams.get('dir') || undefined;
+        return sendJson(res, 200, backupManager.listBackups(dir));
+      }
+      if (req.method === 'POST' && pathname === '/api/backup/now') {
+        const body = await readJsonBody(req);
+        const resBackup = backupManager.backupNow(body || {});
+        return sendJson(res, 200, resBackup);
+      }
+      if (req.method === 'POST' && pathname === '/api/backup/restore') {
+        const body = await readJsonBody(req);
+        const resRestore = backupManager.restoreBackup(body.filePath);
+        return sendJson(res, 200, resRestore);
+      }
+
       sendJson(res, 404, { error: 'Not Found' });
     } catch (err) {
       sendJson(res, err.status || 500, { error: err.message || 'Internal Server Error' });
@@ -467,6 +652,7 @@ function createApp(opts = {}) {
     docker,
     close() {
       comicScanner.closeGcd();
+      backupManager.stopScheduler();
       cache.close();
       return new Promise(resolve => server.close(resolve));
     }

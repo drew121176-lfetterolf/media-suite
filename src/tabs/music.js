@@ -4,7 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, runFpcalc, extractAudioWindow } = require('../core/media-probe');
-const { renderTemplate } = require('../core/file-ops');
+const { renderTemplate, buildKhzTag } = require('../core/file-ops');
+const { resolveEffectiveDest } = require('../core/destinations');
 
 const AUDIO_EXT = /\.(flac|mp3|m4a|aac|ogg|opus|wav|alac)$/i;
 
@@ -95,9 +96,10 @@ async function lookupAcoustId(fp, settings, cache, fetchFn = fetch) {
   }
 }
 
-function buildMusicDest(candidate, parsed, settings) {
-  const destRoot = (settings.destinations && settings.destinations.music) || '/media/Music';
-  const tpl = (settings.templates && settings.templates.music) || '{artist}/{album} ({year})/{discDir}{track2} - {title}.{ext}';
+function buildMusicDest(candidate, parsed, settings, probe = {}) {
+  const destInfo = resolveEffectiveDest('music', settings, { title: candidate.album || parsed.album });
+  const destRoot = destInfo.destRoot;
+  const tpl = (settings.templates && settings.templates.music) || '{artist}/{album}/{title} [{year}]{khzTag}.{ext}';
   const disc = candidate.disc ?? parsed.disc;
   const tokens = {
     artist: candidate.artist || parsed.artist || 'Unknown Artist',
@@ -108,6 +110,8 @@ function buildMusicDest(candidate, parsed, settings) {
     title: candidate.title || parsed.title,
     track: String(candidate.track ?? parsed.track ?? 1),
     disc: disc ? String(disc) : '',
+    sampleRateKhz: (probe && probe.sampleRateKhz) || '',
+    khzTag: buildKhzTag(probe && probe.sampleRateKhz),
     ext: parsed.ext
   };
   return path.join(destRoot, renderTemplate(tpl, tokens));
@@ -153,7 +157,7 @@ async function scanMusic(folderPath, settings, { cache, ai, fetchFn = fetch, lea
 
     const picked = candidates[0];
     const confidence = (picked.source === 'AcoustID' || picked.score >= 86) ? 'green' : (picked.artist !== 'Unknown Artist' ? 'yellow' : 'red');
-    const destPath = buildMusicDest(picked, parsed, settings);
+    const destPath = buildMusicDest(picked, parsed, settings, probe);
     items.push({
       id: 'mus-' + crypto.createHash('md5').update(srcPath).digest('hex').slice(0, 10),
       tab: 'music',
@@ -197,7 +201,7 @@ async function deepSampleMusic(item, settings, { ai }) {
     ollamaReason: disamb.reason,
     usedOllama: disamb.usedOllama,
     transcript: transcript.slice(0, 400),
-    destPath: buildMusicDest(picked, item.parsed, settings)
+    destPath: buildMusicDest(picked, item.parsed, settings, item.probe)
   };
 }
 

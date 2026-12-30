@@ -1,4 +1,5 @@
 'use strict';
+const { resolveEffectiveDest } = require('../core/destinations');
 const { learnedItem } = require('../core/learned-rules');
 const fs = require('fs');
 const os = require('os');
@@ -90,7 +91,7 @@ async function ocrIndiciaBuffer(imgBuf) {
 }
 
 function buildComicDest(candidate, srcPath, settings) {
-  const destRoot = (settings.destinations && settings.destinations.comics) || '/media/Comics';
+  const destRoot = resolveEffectiveDest('comics', settings, { title: candidate.series || '' }).destRoot;
   const tpl = (settings.templates && settings.templates.comics) || '{series} - {issue} ({publisher}) - {date}.{ext}';
   const ext = path.extname(srcPath).replace(/^\./, '');
   const issueStr = candidate.issue ? String(candidate.issue).padStart(3, '0') : '001';
@@ -201,7 +202,15 @@ class ComicScanner {
       } catch {}
     }
     if (cfg.metronPassword) {
-      try { return await this.lookup.metronSearch(meta, cfg); } catch {}
+      try {
+        const mh = await this.lookup.metronSearch(meta, cfg);
+        if (mh && mh.length) return mh;
+      } catch {}
+    }
+    if (settings.grayvenFallback) {
+      try {
+        return await searchGrayvenOnline({ seriesName: meta.series, number: meta.issue, year: meta.year, enabled: true });
+      } catch {}
     }
     return [];
   }

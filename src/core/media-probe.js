@@ -23,8 +23,8 @@ function classifyResolution(w, h) {
 
 function normalizeVideoCodec(codec) {
   const c = String(codec || '').toLowerCase();
-  if (c === 'hevc' || c === 'h265') return 'HEVC';
-  if (c === 'h264' || c === 'avc') return 'H264';
+  if (c === 'hevc' || c === 'h265' || c === 'x265') return 'x265';
+  if (c === 'h264' || c === 'avc' || c === 'x264') return 'x264';
   if (c === 'av1') return 'AV1';
   if (c === 'vp9') return 'VP9';
   return c ? c.toUpperCase() : '';
@@ -33,11 +33,13 @@ function normalizeVideoCodec(codec) {
 function normalizeAudioCodec(stream) {
   const c = String(stream.codec_name || '').toLowerCase();
   const profile = String(stream.profile || '').toLowerCase();
+  if (c === 'truehd' && profile.includes('atmos')) return 'TrueHD Atmos';
+  if (c === 'eac3' && profile.includes('atmos')) return 'DDP Atmos';
   if (profile.includes('atmos')) return 'Atmos';
   if (c === 'truehd') return 'TrueHD';
-  if (c === 'eac3') return 'EAC3';
+  if (c === 'eac3') return 'DDP';
   if (c === 'ac3') return 'AC3';
-  if (c === 'dts') return profile.includes('ma') ? 'DTS-HD' : 'DTS';
+  if (c === 'dts') return profile.includes('ma') ? 'DTS-HD MA' : 'DTS';
   if (c === 'flac') return 'FLAC';
   if (c === 'aac') return 'AAC';
   if (c === 'opus') return 'Opus';
@@ -45,21 +47,53 @@ function normalizeAudioCodec(stream) {
   return c ? c.toUpperCase() : '';
 }
 
+function normalizeAudioFormat(stream) {
+  if (!stream) return '';
+  const ac = normalizeAudioCodec(stream);
+  const ch = stream.channels ? (stream.channels >= 8 ? '7.1' : stream.channels >= 6 ? '5.1' : stream.channels === 2 ? '2.0' : String(stream.channels)) : '';
+  if (!ac) return ch;
+  if (/atmos/i.test(ac)) return ac;
+  return ch ? `${ac} ${ch}` : ac;
+}
+
+function normalizeHdr(hdrText) {
+  const s = String(hdrText || '').trim();
+  if (!s) return '';
+  if (/dolby\s*vision|dovi|\bdv\b/i.test(s)) return 'DV';
+  if (/hdr10\+/i.test(s)) return 'HDR10+';
+  if (/hdr/i.test(s)) return 'HDR';
+  if (/hlg/i.test(s)) return 'HLG';
+  return s;
+}
+
 function normalizeLang(lang) {
   const l = String(lang || '').toLowerCase().trim();
   if (!l || l === 'und') return '';
   if (l === 'eng' || l === 'en') return 'EN';
-  if (l === 'jpn' || l === 'ja' || l === 'jap') return 'JP';
+  if (l === 'jpn' || l === 'ja' || l === 'jap' || l === 'jp') return 'JA';
   if (l === 'spa' || l === 'es') return 'ES';
   if (l === 'fre' || l === 'fra' || l === 'fr') return 'FR';
   if (l === 'ger' || l === 'deu' || l === 'de') return 'DE';
+  if (l === 'kor' || l === 'ko') return 'KO';
+  if (l === 'chi' || l === 'zho' || l === 'zh') return 'ZH';
+  if (l === 'ita' || l === 'it') return 'IT';
+  if (l === 'por' || l === 'pt') return 'PT';
+  if (l === 'rus' || l === 'ru') return 'RU';
   return l.slice(0, 2).toUpperCase();
+}
+
+function formatSampleRateKhz(sampleRateHz) {
+  const hz = Number(sampleRateHz || 0);
+  if (!hz || !Number.isFinite(hz)) return '';
+  const khz = hz / 1000;
+  return Number.isInteger(khz) ? `${khz}kHz` : `${Number(khz.toFixed(1))}kHz`;
 }
 
 async function probeMedia(filePath) {
   const fallback = {
     ok: false, duration: 0, bitrate: 0, size: 0,
-    vf: '', vc: '', hdr: '', ac: '', channels: '',
+    vf: '', vc: '', hdr: '', ac: '', channels: '', audioFormat: '',
+    sampleRateHz: 0, sampleRateKhz: '',
     audioLangs: [], subLangs: [], audioTag: '', subTag: '', tags: {}
   };
   try {
@@ -89,14 +123,17 @@ async function probeMedia(filePath) {
     const primaryA = aStreams[0];
     const ac = primaryA ? normalizeAudioCodec(primaryA) : '';
     const ch = primaryA && primaryA.channels ? (primaryA.channels >= 8 ? '7.1' : primaryA.channels >= 6 ? '5.1' : primaryA.channels === 2 ? '2.0' : String(primaryA.channels)) : '';
+    const audioFormat = primaryA ? normalizeAudioFormat(primaryA) : '';
+    const sampleRateHz = primaryA ? Number(primaryA.sample_rate || 0) : 0;
+    const sampleRateKhz = formatSampleRateKhz(sampleRateHz);
 
     const audioLangs = [...new Set(aStreams.map(s => normalizeLang(s.tags && s.tags.language)).filter(Boolean))];
     const subLangs = [...new Set(sStreams.map(s => normalizeLang(s.tags && s.tags.language)).filter(Boolean))];
 
     let audioTag = '';
-    if (audioLangs.includes('EN') && audioLangs.includes('JP')) audioTag = ' [Dual Audio] [EN/JP]';
+    if (audioLangs.includes('EN') && audioLangs.includes('JA')) audioTag = ' [Dual Audio] [EN/JA]';
     else if (audioLangs.includes('EN') && aStreams.length === 1) audioTag = ' [Dub]';
-    else if (audioLangs.includes('JP') && subLangs.includes('EN')) audioTag = ' [Sub]';
+    else if (audioLangs.includes('JA') && subLangs.includes('EN')) audioTag = ' [Sub]';
     const subTag = subLangs.includes('EN') ? ' [EN Sub]' : '';
 
     return {
@@ -104,7 +141,8 @@ async function probeMedia(filePath) {
       duration: Number(fmt.duration || 0),
       bitrate: Number(fmt.bit_rate || 0),
       size: Number(fmt.size || fallback.size),
-      vf, vc, hdr, ac, channels: ch,
+      vf, vc, hdr, ac, channels: ch, audioFormat,
+      sampleRateHz, sampleRateKhz,
       audioLangs, subLangs, audioTag, subTag,
       tags: fmt.tags || {}
     };
@@ -113,9 +151,6 @@ async function probeMedia(filePath) {
   }
 }
 
-// Longest side (px) for frames sent to Ollama vision. Qwen2.5-VL spends one token per
-// 28x28 px block, so a 1920x1080 frame costs ~2,700 tokens and two of them overflow
-// Ollama's default 4,096-token context (HTTP 400). At 640 px a 16:9 frame is ~300 tokens.
 const FRAME_MAX_LONG_SIDE = 640;
 const COVER_MAX_LONG_SIDE = 768;
 
@@ -129,8 +164,6 @@ function buildFrameExtractArgs(filePath, sec, outPath, maxLongSide = FRAME_MAX_L
     '-vf', longSideScaleFilter(maxLongSide), '-q:v', '5', outPath];
 }
 
-// Shrink an image buffer (e.g. a comic cover) so its longest side is <= maxLongSide.
-// Returns a JPEG buffer, or null if ffmpeg could not decode/resize it.
 async function downscaleImageBuffer(buf, maxLongSide = COVER_MAX_LONG_SIDE) {
   if (!buf || !buf.length) return null;
   return new Promise((resolve) => {
@@ -152,9 +185,10 @@ async function extractVideoFrames(filePath, timestampsSec = [60], { maxLongSide 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-frames-'));
   const frames = [];
   try {
-    for (let i = 0; i < timestampsSec.length; i++) {
+    const list = Array.isArray(timestampsSec) ? timestampsSec : [60];
+    for (let i = 0; i < list.length; i++) {
       const outPath = path.join(tmpDir, `frame-${i}.jpg`);
-      const sec = Math.max(0, Math.floor(timestampsSec[i]));
+      const sec = Math.max(0, Math.floor(list[i]));
       const res = await runExec('ffmpeg', buildFrameExtractArgs(filePath, sec, outPath, maxLongSide), { timeout: 15000 });
       if (res.ok && fs.existsSync(outPath)) {
         frames.push(fs.readFileSync(outPath).toString('base64'));
@@ -225,5 +259,11 @@ module.exports = {
   extractAudioWindow,
   runFpcalc,
   writeAudioTags,
-  classifyResolution
+  classifyResolution,
+  normalizeVideoCodec,
+  normalizeAudioCodec,
+  normalizeAudioFormat,
+  normalizeHdr,
+  normalizeLang,
+  formatSampleRateKhz
 };

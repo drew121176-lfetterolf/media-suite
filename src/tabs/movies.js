@@ -3,7 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { probeMedia, extractVideoFrames, extractAudioWindow } = require('../core/media-probe');
-const { renderTemplate, findSidecars } = require('../core/file-ops');
+const { renderTemplate, findSidecars, buildAudioLangTag, buildVideoTag, formatRenameDate } = require('../core/file-ops');
+const { detectSourceFromText } = require('../core/quality');
+const { resolveEffectiveDest } = require('../core/destinations');
 const { learnedItem } = require('../core/learned-rules');
 
 const VIDEO_EXT = /\.(mkv|mp4|avi|m4v|mov|wmv|ts|webm)$/i;
@@ -77,17 +79,33 @@ async function searchTmdbMovies(title, year, settings, cache, fetchFn = fetch) {
   }
 }
 
-function buildMovieDest(candidate, parsed, probe, settings) {
-  const destRoot = (settings.destinations && settings.destinations.movies) || '/media/Movies';
-  const tpl = (settings.templates && settings.templates.movies) || '{title} ({year}){tmdbTag}/{title} ({year}){editionTag}{specTag}.{ext}';
-  const specs = [probe.vf, probe.hdr, probe.vc, probe.ac].filter(Boolean).join(' ');
+function buildMovieDest(candidate, parsed, probe, settings, opts = {}) {
+  const destInfo = resolveEffectiveDest('movies', settings, {
+    title: candidate.title || parsed.title,
+    rootFolderHint: candidate.rootFolderHint || '',
+    manualDestRoot: opts.manualDestRoot || candidate.manualDestRoot || ''
+  }, opts.locationMemory);
+  const destRoot = destInfo.destRoot;
+  const tpl = (settings.templates && settings.templates.movies) || '{title} [{year}]{tmdbTag}/{title} [{year}]{editionTag}{audioLangTag}{videoTag} [{dt}].{ext}';
+  const srcTag = candidate.sourceTag || parsed.source || detectSourceFromText(opts.srcPath || '');
+  const audioLangs = (probe && probe.audioLangs) || [];
+  const audioFormat = (probe && probe.audioFormat) || '';
+  const edition = candidate.edition || parsed.edition || '';
+  const tmdbId = candidate.tmdbId || candidate.id || '';
+  const specs = [probe.vf, probe.vc, probe.hdr, probe.ac].filter(Boolean).join(' ');
   const tokens = {
     title: candidate.title || parsed.title,
     year: candidate.year || parsed.year || 'Unknown',
-    tmdbId: candidate.id || '',
-    tmdbTag: candidate.id ? ` {tmdb-${candidate.id}}` : '',
-    edition: parsed.edition || '',
-    editionTag: parsed.edition ? ` {edition-${parsed.edition}}` : '',
+    tmdbId,
+    tmdbTag: tmdbId ? ` {tmdb-${tmdbId}}` : '',
+    edition,
+    editionTag: edition ? ` {${edition}}` : '',
+    source: srcTag,
+    audioLangs,
+    audioLangTag: buildAudioLangTag(audioLangs),
+    audioFormat,
+    videoTag: buildVideoTag({ vf: probe.vf, source: srcTag, vc: probe.vc, hdr: probe.hdr, audioFormat }),
+    dt: formatRenameDate(opts.now),
     audioTag: probe.audioTag || '',
     subTag: probe.subTag || '',
     vf: probe.vf || '',
@@ -105,7 +123,7 @@ function buildMovieDest(candidate, parsed, probe, settings) {
   return path.join(destRoot, rel);
 }
 
-async function scanMovies(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false, learned } = {}) {
+async function scanMovies(folderPath, settings, { cache, ai, fetchFn = fetch, useAi = false, learned, arrClient, arrIndex, locationMemory } = {}) {
   const files = walkVideos(folderPath);
   const items = [];
   for (const srcPath of files) {
@@ -114,7 +132,27 @@ async function scanMovies(folderPath, settings, { cache, ai, fetchFn = fetch, us
     const sidecars = findSidecars(srcPath).map(s => path.basename(s.srcPath));
     const known = learned && learned('movies', parsed, srcPath);
     if (known) { items.push(learnedItem('movies', srcPath, parsed, probe, sidecars, known, buildMovieDest(known, parsed, probe, settings))); continue; }
-    let candidates = await searchTmdbMovies(parsed.title, parsed.year, settings, cache, fetchFn);
+    const arrHit = (arrClient && arrIndex) ? arrClient.matchFromIndex(arrIndex, { filePath: srcPath }) : null;
+    let candidates = [];
+    if (arrHit && arrHit.app === 'radarr') {
+      candidates.push({
+        id: String(arrHit.tmdbId || ''),
+        tmdbId: String(arrHit.tmdbId || ''),
+        movieId: arrHit.movieId,
+        source: 'Radarr',
+        matchedByArr: 'radarr',
+        title: arrHit.title || parsed.title,
+        year: arrHit.year || parsed.year || '',
+        sourceTag: arrHit.source || detectSourceFromText(srcPath),
+        rootFolderHint: arrHit.rootFolderHint || '',
+        label: arrHit.title || parsed.title,
+        subtitle: `Matched by Radarr (exact) · TMDB ${arrHit.tmdbId || ''}`,
+        posterUrl: '',
+        score: 100
+      });
+    }
+    const tmdbHits = await searchTmdbMovies(parsed.title, parsed.year, settings, cache, fetchFn);
+    candidates = [...candidates, ...tmdbHits];
 
     if (!candidates.length) {
       candidates = [{
@@ -146,7 +184,8 @@ async function scanMovies(folderPath, settings, { cache, ai, fetchFn = fetch, us
 
     const picked = candidates[pickedIndex] || candidates[0];
     const confidence = (picked.source === 'TMDB' && picked.score >= 85) ? 'green' : (picked.year ? 'yellow' : 'red');
-    const destPath = buildMovieDest(picked, parsed, probe, settings);
+    const destInfo = resolveEffectiveDest('movies', settings, { title: picked.title || parsed.title, rootFolderHint: picked.rootFolderHint || '' }, locationMemory);
+    const destPath = buildMovieDest(picked, parsed, probe, settings, { srcPath, locationMemory });
 
     items.push({
       id: 'mov-' + crypto.createHash('md5').update(srcPath).digest('hex').slice(0, 10),
@@ -161,7 +200,10 @@ async function scanMovies(folderPath, settings, { cache, ai, fetchFn = fetch, us
       sidecars,
       candidates: candidates.slice(0, 5),
       pickedIndex,
-      ollamaReason,
+      matchedByArr: picked.matchedByArr || '',
+      destInfo,
+      source: picked.sourceTag || detectSourceFromText(srcPath),
+      ollamaReason: picked.matchedByArr ? 'Matched by Radarr (exact)' : ollamaReason,
       usedOllama
     });
   }

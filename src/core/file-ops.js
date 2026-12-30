@@ -2,6 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { compareQuality } = require('./quality');
+const { normalizeHdr } = require('./media-probe');
 
 const SIDECAR_EXTS = new Set(['.srt', '.ass', '.ssa', '.sub', '.idx', '.vtt', '.nfo', '.jpg', '.jpeg', '.png', '.webp']);
 
@@ -13,7 +15,34 @@ function sanitizeSegment(str) {
     .trim();
 }
 
-// Extra tokens shared by every tab. Existing tokens always win.
+function formatRenameDate(date = new Date()) {
+  const d = date instanceof Date ? date : new Date(date);
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}`;
+}
+
+function buildAudioLangTag(audioLangs) {
+  const langs = Array.isArray(audioLangs)
+    ? [...new Set(audioLangs.map(l => String(l || '').trim().toUpperCase()).filter(Boolean))]
+    : [];
+  return langs.length ? ` [${langs.join(', ')}]` : '';
+}
+
+function buildVideoTag({ vf, source, vc, hdr, audioFormat } = {}) {
+  const cleanHdr = normalizeHdr(hdr);
+  // Deliberately NO 10-bit tag and NO subtitle languages per user preference
+  const parts = [vf, source, vc, cleanHdr, audioFormat]
+    .map(v => String(v || '').trim())
+    .filter(Boolean);
+  return parts.length ? ` [${parts.join(' ')}]` : '';
+}
+
+function buildKhzTag(sampleRateKhz) {
+  const s = String(sampleRateKhz || '').trim();
+  if (!s) return '';
+  return ` [${/khz$/i.test(s) ? s : s + 'kHz'}]`;
+}
+
 function withExtraTokens(tokens) {
   const t = { ...tokens };
   const add = (k, v) => { if (t[k] === undefined) t[k] = v === undefined || v === null ? '' : v; };
@@ -28,6 +57,18 @@ function withExtraTokens(tokens) {
   if (t.vf !== undefined) {
     add('resolution', t.vf);
     add('codec', t.vc);
+  }
+  if (t.audioLangTag === undefined && (Array.isArray(t.audioLangs) || t.vf !== undefined)) {
+    add('audioLangTag', buildAudioLangTag(t.audioLangs || []));
+  }
+  if (t.videoTag === undefined && t.vf !== undefined) {
+    add('videoTag', buildVideoTag({ vf: t.vf, source: t.source, vc: t.vc, hdr: t.hdr, audioFormat: t.audioFormat }));
+  }
+  if (t.khzTag === undefined && t.sampleRateKhz) {
+    add('khzTag', buildKhzTag(t.sampleRateKhz));
+  }
+  if (t.dt === undefined) {
+    add('dt', formatRenameDate());
   }
   if (t.audioTag !== undefined) {
     add('audio', bare(String(t.audioTag).trim().split(']')[0]));
@@ -52,10 +93,17 @@ function renderTemplate(template, tokens) {
     const val = v === undefined || v === null ? '' : String(v);
     out = out.split('{' + k + '}').join(val);
   }
+  // Protect literal {tmdb-12345} and {Extended} / {Director's Cut} edition tags before stripping unknown placeholders
+  const protectedTags = [];
+  out = out.replace(/\{(tmdb-\d+|Extended(?:\s+Edition)?|Director'?s\s+Cut|Unrated|IMAX(?:\s+Edition)?|Theatrical(?:\s+Cut)?|Final\s+Cut|Ultimate\s+Edition|Remastered|Special\s+Edition)\}/gi, (m) => {
+    const idx = protectedTags.push(m) - 1;
+    return `__MS_TAG_${idx}__`;
+  });
   // Clean unreplaced tokens and collapse empty brackets/spaces
   out = out.replace(/\{[a-zA-Z0-9_]+\}/g, '');
-  out = out.replace(/\[\s*\]/g, '').replace(/\(\s*\)/g, '');
-  const parts = out.split('/').map(seg => sanitizeSegment(seg)).filter(Boolean);
+  out = out.replace(/__MS_TAG_(\d+)__/g, (_, i) => protectedTags[Number(i)]);
+  out = out.replace(/\(\s*\)/g, '').replace(/\[\s*\]/g, '').replace(/\s+-\s+\./g, '.');
+  const parts = out.split('/').map(sanitizeSegment).filter(Boolean);
   return parts.join('/');
 }
 
@@ -73,14 +121,62 @@ function findSidecars(filePath) {
     const fext = path.extname(lower);
     if (!SIDECAR_EXTS.has(fext)) continue;
     if (lower.startsWith(stemLower + '.') || lower.startsWith(stemLower + '-')) {
-      const suffix = name.slice(stem.length); // e.g. ".en.forced.srt" or "-poster.jpg"
+      const suffix = name.slice(stem.length);
       sidecars.push({ srcPath: path.join(dir, name), suffix });
     }
   }
   return sidecars;
 }
 
-function moveOrLink(src, dest, mode = 'move') {
+function sha256File(filePath) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let n;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      hash.update(n === buf.length ? buf : buf.subarray(0, n));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+/**
+ * Safe MOVE: copy to temp file -> verify size AND SHA-256 checksum -> atomic rename -> delete source.
+ * Keeps original untouched and removes temp file if ANY step fails.
+ */
+function safeMoveFile(src, dest, opts = {}) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (path.resolve(src) === path.resolve(dest)) return { changed: false };
+  const tmpDest = dest + '.ms-tmp-' + crypto.randomBytes(4).toString('hex');
+  try {
+    const srcStat = fs.statSync(src);
+    const srcHash = opts.hashFn ? opts.hashFn(src) : sha256File(src);
+
+    if (opts.copyFn) opts.copyFn(src, tmpDest);
+    else fs.copyFileSync(src, tmpDest);
+
+    const dstStat = fs.statSync(tmpDest);
+    if (dstStat.size !== srcStat.size) {
+      throw new Error(`Size verification failed (src=${srcStat.size}, dst=${dstStat.size})`);
+    }
+    const dstHash = opts.hashFn ? opts.hashFn(tmpDest) : sha256File(tmpDest);
+    if (dstHash !== srcHash) {
+      throw new Error(`Checksum verification failed (src=${srcHash.slice(0, 12)}, dst=${dstHash.slice(0, 12)})`);
+    }
+
+    fs.renameSync(tmpDest, dest);
+    fs.unlinkSync(src);
+    return { changed: true, actualMode: 'move', size: srcStat.size, sha256: srcHash };
+  } catch (err) {
+    try { if (fs.existsSync(tmpDest)) fs.unlinkSync(tmpDest); } catch {}
+    throw err;
+  }
+}
+
+function moveOrLink(src, dest, mode = 'move', opts = {}) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   if (path.resolve(src) === path.resolve(dest)) return { changed: false };
   if (mode === 'hardlink') {
@@ -93,17 +189,7 @@ function moveOrLink(src, dest, mode = 'move') {
       return { changed: true, actualMode: 'copy' };
     }
   }
-  try {
-    fs.renameSync(src, dest);
-    return { changed: true, actualMode: 'move' };
-  } catch (err) {
-    if (err.code === 'EXDEV') {
-      fs.copyFileSync(src, dest);
-      fs.unlinkSync(src);
-      return { changed: true, actualMode: 'move' };
-    }
-    throw err;
-  }
+  return safeMoveFile(src, dest, opts);
 }
 
 function cleanupFolder(dirPath, stopAtRoot, { cleanupEmpty = true, cleanupJunk = true, junkFilenames = [] } = {}) {
@@ -143,10 +229,21 @@ function cleanupFolder(dirPath, stopAtRoot, { cleanupEmpty = true, cleanupJunk =
   return removed;
 }
 
+function uniquePath(filePath) {
+  if (!fs.existsSync(filePath)) return filePath;
+  const dir = path.dirname(filePath);
+  const ext = path.extname(filePath);
+  const stem = path.basename(filePath, ext);
+  return path.join(dir, `${stem}-${Date.now()}${ext}`);
+}
+
 function applyRenamePlan(items, settings, cache, tab, stopRoot) {
   const mode = settings.mode === 'hardlink' ? 'hardlink' : 'move';
+  const qp = (settings && settings.qualityProtection) || { enabled: false };
   const batchId = 'batch-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex');
   const operations = [];
+  const held = [];
+  const upgraded = [];
   const errors = [];
   const touchedDirs = new Set();
 
@@ -157,12 +254,43 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
       continue;
     }
     try {
+      let targetDest = item.destPath;
+      let recycledExisting = null;
+      let qualityOutcome = null;
+
+      // Quality protection when destination already exists
+      if (qp.enabled && path.resolve(item.srcPath) !== path.resolve(targetDest) && fs.existsSync(targetDest)) {
+        const mediaType = tab === 'music' ? 'music' : 'video';
+        const incInfo = { filePath: item.srcPath, ...(item.probe || {}), source: item.source || (item.meta && item.meta.source) || '' };
+        const exInfo = { filePath: targetDest, size: fs.statSync(targetDest).size };
+        const cmp = compareQuality(incInfo, exInfo, mediaType);
+        qualityOutcome = cmp;
+        if (cmp.decision === 'reject') {
+          const holdDir = qp.holdingDir || '/media/Video Editing/Needs To Be Edited/_Holding';
+          const holdDest = uniquePath(path.join(holdDir, path.basename(item.srcPath)));
+          const res = moveOrLink(item.srcPath, holdDest, mode);
+          if (res.changed) {
+            touchedDirs.add(path.dirname(item.srcPath));
+            operations.push({ srcPath: item.srcPath, destPath: holdDest, mode: res.actualMode, sidecars: [], status: 'held', qualityReason: cmp.reason });
+            held.push({ srcPath: item.srcPath, holdDest, reason: cmp.reason });
+          }
+          continue;
+        }
+        if (cmp.decision === 'upgrade') {
+          const recycleDir = qp.recycleDir || '/media/Video Editing/Needs To Be Edited/_Recycle';
+          const recycleDest = uniquePath(path.join(recycleDir, path.basename(targetDest)));
+          safeMoveFile(targetDest, recycleDest);
+          recycledExisting = { originalPath: targetDest, recyclePath: recycleDest };
+          upgraded.push({ srcPath: item.srcPath, destPath: targetDest, recycledTo: recycleDest, reason: cmp.reason });
+        }
+      }
+
       const sidecars = findSidecars(item.srcPath);
-      const res = moveOrLink(item.srcPath, item.destPath, mode);
+      const res = moveOrLink(item.srcPath, targetDest, mode);
       if (res.changed) {
         touchedDirs.add(path.dirname(item.srcPath));
-        const destDir = path.dirname(item.destPath);
-        const destStem = path.basename(item.destPath, path.extname(item.destPath));
+        const destDir = path.dirname(targetDest);
+        const destStem = path.basename(targetDest, path.extname(targetDest));
         const movedSidecars = [];
         for (const sc of sidecars) {
           const scDest = path.join(destDir, destStem + sc.suffix);
@@ -173,9 +301,12 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
         }
         operations.push({
           srcPath: item.srcPath,
-          destPath: item.destPath,
+          destPath: targetDest,
           mode: res.actualMode,
-          sidecars: movedSidecars
+          sidecars: movedSidecars,
+          recycledExisting,
+          status: recycledExisting ? 'upgraded' : 'moved',
+          qualityOutcome
         });
       }
     } catch (err) {
@@ -198,7 +329,7 @@ function applyRenamePlan(items, settings, cache, tab, stopRoot) {
     cache.recordUndoBatch(batchId, tab, `${operations.length} ${tab} item${operations.length === 1 ? '' : 's'} (${mode})`, operations);
   }
 
-  return { batchId, applied: operations.length, operations, cleaned, errors };
+  return { batchId, applied: operations.length, operations, held, upgraded, cleaned, errors };
 }
 
 function undoBatch(batchId, cache) {
@@ -217,20 +348,24 @@ function undoBatch(batchId, cache) {
         restored++;
       } else {
         if (fs.existsSync(op.destPath)) {
-          moveOrLink(op.destPath, op.srcPath, 'move');
-          for (const sc of op.sidecars || []) {
-            if (fs.existsSync(sc.destPath)) moveOrLink(sc.destPath, sc.srcPath, 'move');
-          }
-          restored++;
+          safeMoveFile(op.destPath, op.srcPath);
         }
+        for (const sc of op.sidecars || []) {
+          if (fs.existsSync(sc.destPath)) safeMoveFile(sc.destPath, sc.srcPath);
+        }
+        if (op.recycledExisting && fs.existsSync(op.recycledExisting.recyclePath)) {
+          safeMoveFile(op.recycledExisting.recyclePath, op.recycledExisting.originalPath);
+        }
+        restored++;
       }
     } catch (err) {
-      errors.push({ destPath: op.destPath, error: err.message });
+      errors.push({ op, error: err.message });
     }
   }
   cache.markUndone(batchId);
   return { batchId, restored, errors };
 }
+
 
 async function refreshPlexLibrary(settings, tab, fetchFn = fetch) {
   const plex = settings && settings.plex;
@@ -247,13 +382,20 @@ async function refreshPlexLibrary(settings, tab, fetchFn = fetch) {
 }
 
 module.exports = {
-  captureTokens,
+  refreshPlexLibrary,
   sanitizeSegment,
+  formatRenameDate,
+  buildAudioLangTag,
+  buildVideoTag,
+  buildKhzTag,
   renderTemplate,
+  withExtraTokens,
+  captureTokens,
   findSidecars,
+  sha256File,
+  safeMoveFile,
   moveOrLink,
   cleanupFolder,
   applyRenamePlan,
-  undoBatch,
-  refreshPlexLibrary
+  undoBatch
 };
