@@ -39,13 +39,18 @@ async function start(root, initial, extra={}){
   try{if(ws)ws.close();}catch{}
   if(proc.exitCode===null){const exited=new Promise(r=>proc.once('exit',r));proc.kill('SIGTERM');await Promise.race([exited,sleep(2000)]);if(proc.exitCode===null)proc.kill('SIGKILL');}
   await app.close();
-  fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  await require('./cleanup').cleanupTemp(tmp);
  };
  try{
  let port;
  for(let i=0;i<100&&!port;i++){try{port=Number(fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').trim().split(String.fromCharCode(10))[0]);}catch{}if(!port)await sleep(100);}
  if(!port)throw new Error('Chrome did not start');
- const targets=await(await fetch('http://127.0.0.1:'+port+'/json')).json();
+ let targets=[],pageTarget;
+ for(let i=0;i<100&&!pageTarget;i++){
+   try{targets=await(await fetch('http://127.0.0.1:'+port+'/json')).json();pageTarget=targets.find(x=>x.type==='page');}catch{}
+   if(!pageTarget)await sleep(100);
+ }
+ if(!pageTarget)throw new Error('Chrome page did not open');
  ws=new WebSocket(targets.find(x=>x.type==='page').webSocketDebuggerUrl);
  await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej;});
  let seq=0;const pending=new Map(),errors=[];

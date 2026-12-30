@@ -436,6 +436,6 @@ test('headless Chrome: full Settings page shows success and failure for every Te
       if (proc.exitCode === null) proc.kill('SIGKILL');
     }
     await app.close();
-    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await require('./helpers/cleanup').cleanupTemp(tmp);
   }
 });

@@ -23,7 +23,7 @@ function fixture(t) {
   t.after(async () => {
     t.mock.restoreAll();
     for (const fn of cleanups.reverse()) await fn();
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    await require('./helpers/cleanup').cleanupTemp(root);
   });
   const put = (rel, content = 'original media content') => {
     const p = path.join(media, rel);
