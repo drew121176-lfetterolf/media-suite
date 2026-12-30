@@ -108,7 +108,7 @@ function createApp(opts = {}) {
       const pathname = u.pathname;
 
       // Static icon & public files
-      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/icon.png')) {
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/dom-safe.js' || pathname === '/icon.png')) {
         const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         let filePath = path.join(publicDir, rel);
         if (rel === 'icon.png' && !fs.existsSync(filePath)) {
@@ -117,7 +117,7 @@ function createApp(opts = {}) {
         if (!fs.existsSync(filePath)) { res.writeHead(404); res.end('Not Found'); return; }
         const ext = path.extname(filePath).toLowerCase();
         const data = fs.readFileSync(filePath);
-        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': data.length });
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
         res.end(data);
         return;
       }

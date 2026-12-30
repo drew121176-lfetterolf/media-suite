@@ -1,5 +1,5 @@
 (() => {
-  const $ = id => document.getElementById(id);
+  const $ = id => window.MediaSuiteDOM.byId(id);
   const esc = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const fmtBytes = b => {
     if (!b) return '0 B';
@@ -36,15 +36,15 @@
   };
 
   function hideAllViews() {
-    document.querySelectorAll('.panel-view').forEach(v => v.classList.add('hidden'));
+    window.MediaSuiteDOM.queryAll('.panel-view').forEach(v => v.classList.add('hidden'));
     const ws = $('mainWorkspace');
     if (ws) ws.classList.add('hidden');
   }
 
   function showArrTab(name) {
     vState.activeArrTab = name;
-    document.querySelectorAll('.tabbar .tab').forEach(b => b.classList.remove('active'));
-    const btn = document.querySelector(`[data-arr-tab="${name}"]`);
+    window.MediaSuiteDOM.queryAll('.tabbar .tab').forEach(b => b.classList.remove('active'));
+    const btn = window.MediaSuiteDOM.query(`[data-arr-tab="${name}"]`);
     if (btn) btn.classList.add('active');
     hideAllViews();
     const map = { sonarr: 'viewSonarr', radarr: 'viewRadarr', lidarr: 'viewLidarr', downloads: 'viewDownloads' };
@@ -57,16 +57,16 @@
   }
 
   // Clicking any regular media tab closes arr views
-  document.querySelectorAll('.tabbar .tab[data-tab]').forEach(btn => {
+  window.MediaSuiteDOM.queryAll('.tabbar .tab[data-tab]').forEach(btn => {
     btn.addEventListener('click', () => {
       vState.activeArrTab = null;
       vState.currentMediaTab = btn.dataset.tab;
-      document.querySelectorAll('.tabbar .tab-arr').forEach(b => b.classList.remove('active'));
+      window.MediaSuiteDOM.queryAll('.tabbar .tab-arr').forEach(b => b.classList.remove('active'));
       syncToolbarOutputMode();
     });
   });
 
-  document.querySelectorAll('.tabbar .tab[data-arr-tab]').forEach(btn => {
+  window.MediaSuiteDOM.queryAll('.tabbar .tab[data-arr-tab]').forEach(btn => {
     btn.addEventListener('click', (e) => {
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -382,9 +382,9 @@
 
   // Sub-tab wiring
   ['sonarr', 'radarr', 'lidarr'].forEach(app => {
-    document.querySelectorAll(`[data-${app}-sub]`).forEach(b => {
+    window.MediaSuiteDOM.queryAll(`[data-${app}-sub]`).forEach(b => {
       b.addEventListener('click', () => {
-        document.querySelectorAll(`[data-${app}-sub]`).forEach(x => x.classList.remove('active'));
+        window.MediaSuiteDOM.queryAll(`[data-${app}-sub]`).forEach(x => x.classList.remove('active'));
         b.classList.add('active');
         vState.sub[app] = b.dataset[app + 'Sub'];
         if (app === 'sonarr') renderSonarr();
@@ -397,9 +397,9 @@
   $('btnRadarrRefresh')?.addEventListener('click', loadRadarr);
   $('btnLidarrRefresh')?.addEventListener('click', loadLidarr);
   $('btnDelugeRefresh')?.addEventListener('click', loadDownloads);
-  document.querySelectorAll('[data-dl-filter]').forEach(b => {
+  window.MediaSuiteDOM.queryAll('[data-dl-filter]').forEach(b => {
     b.addEventListener('click', () => {
-      document.querySelectorAll('[data-dl-filter]').forEach(x => x.classList.remove('active'));
+      window.MediaSuiteDOM.queryAll('[data-dl-filter]').forEach(x => x.classList.remove('active'));
       b.classList.add('active');
       vState.dlFilter = b.dataset.dlFilter;
       renderDownloads();
@@ -416,7 +416,7 @@
         <input type="text" class="input pm-to" value="${esc(m.to)}" placeholder="/media/Video Editing/Needs To Be Edited" />
         <button class="btn btn-ghost btn-sm pm-del" type="button">&times;</button>
       </div>`).join('');
-    box.querySelectorAll('.pm-del').forEach(b => b.onclick = () => b.parentElement.remove());
+    window.MediaSuiteDOM.queryAll('.pm-del', box).forEach(b => b.onclick = () => b.parentElement.remove());
   }
   $('btnAddPathMap')?.addEventListener('click', () => {
     const box = $('pathMappingsList');
@@ -424,15 +424,15 @@
     const row = document.createElement('div');
     row.className = 'path-map-row';
     row.innerHTML = '<input type="text" class="input pm-from" placeholder="/remote" /><input type="text" class="input pm-to" placeholder="/media/local" /><button class="btn btn-ghost btn-sm pm-del" type="button">&times;</button>';
-    row.querySelector('.pm-del').onclick = () => row.remove();
+    window.MediaSuiteDOM.query('.pm-del', row).onclick = () => row.remove();
     box.appendChild(row);
   });
 
   function collectPathMappings() {
     const rows = [];
-    document.querySelectorAll('#pathMappingsList .path-map-row').forEach(r => {
-      const from = r.querySelector('.pm-from')?.value.trim();
-      const to = r.querySelector('.pm-to')?.value.trim();
+    window.MediaSuiteDOM.queryAll('#pathMappingsList .path-map-row').forEach(r => {
+      const from = window.MediaSuiteDOM.query('.pm-from', r)?.value.trim();
+      const to = window.MediaSuiteDOM.query('.pm-to', r)?.value.trim();
       if (from && to) rows.push({ from, to });
     });
     return rows;
@@ -536,7 +536,7 @@
   }
 
   // Hook Save Settings button so v1.0.3 fields save alongside v1.0.2 fields
-  document.querySelectorAll('[data-save]').forEach(btn => {
+  window.MediaSuiteDOM.queryAll('[data-save]').forEach(btn => {
     btn.addEventListener('click', () => {
       setTimeout(async () => {
         try {
@@ -547,25 +547,14 @@
     });
   });
 
-  // Wire new Test buttons (sonarr, radarr, lidarr, prowlarr, deluge)
-  ['sonarr', 'radarr', 'lidarr', 'prowlarr', 'deluge'].forEach(svc => {
-    const btn = document.querySelector(`[data-test="${svc}"]`);
-    if (!btn) return;
-    btn.addEventListener('click', async (e) => {
-      e.stopImmediatePropagation();
-      const out = $('res-' + svc);
-      if (out) { out.textContent = 'Testing...'; out.className = 'test-result'; }
-      try {
-        const res = await api('/api/test-key', { method: 'POST', body: { service: svc, settings: gatherV103Patch() } });
-        if (out) { out.textContent = (res.ok ? '✓ ' : '✗ ') + res.message; out.className = 'test-result ' + (res.ok ? 'good' : 'bad'); }
-      } catch (err) {
-        if (out) { out.textContent = '✗ ' + err.message; out.className = 'test-result bad'; }
-      }
-    }, true);
-  });
+  // All Test buttons, including Test All, use the same handler in app.js.
+  window.MediaSuiteV103Settings = () => {
+    const p = gatherV103Patch();
+    return { arr: p.arr, deluge: p.deluge };
+  };
 
   // Copy webhook URLs
-  document.querySelectorAll('[data-copy]').forEach(b => {
+  window.MediaSuiteDOM.queryAll('[data-copy]').forEach(b => {
     b.addEventListener('click', () => {
       const inp = $(b.dataset.copy);
       if (!inp) return;
@@ -596,7 +585,7 @@
           <div><strong>${esc(b.filename)}</strong><div class="muted">${fmtBytes(b.size)} · ${b.includeApiKeys ? 'Keys included' : 'Keys omitted'}</div></div>
           <button class="btn btn-secondary btn-sm" data-restore="${esc(b.filePath)}">Restore</button>
         </div>`).join('') : '<div class="hint">No backups yet in ' + esc(res.dir || '') + '.</div>';
-      box.querySelectorAll('[data-restore]').forEach(btn => {
+      window.MediaSuiteDOM.queryAll('[data-restore]', box).forEach(btn => {
         btn.onclick = async () => {
           if (!confirm('Restore settings from ' + btn.dataset.restore + '?')) return;
           try {

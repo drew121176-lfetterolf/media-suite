@@ -71,10 +71,11 @@ const CHECKS = {
     const res = await get(base + '/api/tags');
     if (!res.ok) return fail(res);
     const b = await body(res);
-    const models = (b.models || []).map(m => m.name);
-    const want = s.ollamaModel || '';
-    const has = want && models.some(m => m === want || m.startsWith(want.split(':')[0]));
-    return has ? ok(`Connected · ${want} ready`) : no(`Connected, but model ${want} is not installed`);
+    const models = ((b && b.models) || []).map(m => m.name || m.model).filter(Boolean);
+    const want = String(s.ollamaModel || '').trim();
+    if (!want) return ok(`Connected (${models.length} models)`);
+    const has = models.some(m => m === want || m === want + ':latest');
+    return has ? ok(`Connected · ${want} ready`) : no(`Connected, but model "${want}" is not installed`);
   },
   async whisper(s, get) {
     const base = httpBase(s.whisperUrl);
@@ -106,8 +107,13 @@ const CHECKS = {
 async function testServiceKey(service, settings, optsOrFetch = {}) {
   const fetchFn = typeof optsOrFetch === 'function' ? optsOrFetch : (optsOrFetch.fetchFn || fetch);
   const timeoutMs = (typeof optsOrFetch === 'object' && optsOrFetch && optsOrFetch.timeoutMs) || 8000;
-  const fn = CHECKS[service];
-  if (!fn) return no('Unknown service: ' + service);
+  const result = r => {
+    const out = { ...(r || no('No response from service')), service, label: SERVICES[service] || service };
+    if (!out.ok && out.message === 'fetch failed') out.message = 'Could not connect. Check the URL and that the service is running.';
+    return out;
+  };
+  const fn = Object.prototype.hasOwnProperty.call(CHECKS, service) ? CHECKS[service] : null;
+  if (!fn) return result(no('Unknown service: ' + service));
   const get = async (url, headers = {}) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -118,9 +124,12 @@ async function testServiceKey(service, settings, optsOrFetch = {}) {
     }
   };
   try {
-    return await fn(settings || {}, get, fetchFn);
+    return result(await fn(settings || {}, get, fetchFn));
   } catch (e) {
-    return no(e && e.name === 'AbortError' ? 'Timed out' : (e && e.message) || 'Connection failed');
+    const msg = e && e.name === 'AbortError' ? 'Timed out'
+      : e && e.message === 'fetch failed' ? 'Could not connect' + (e.cause && e.cause.code ? ' (' + e.cause.code + ')' : '')
+      : (e && e.message) || 'Connection failed';
+    return result(no(msg));
   }
 }
 

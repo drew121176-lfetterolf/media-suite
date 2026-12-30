@@ -9,7 +9,7 @@
     browsePath: '/media'
   };
 
-  const $ = id => document.getElementById(id);
+  const $ = id => window.MediaSuiteDOM.byId(id);
   const esc = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   const fmtBytes = b => {
     if (!b) return '0 B';
@@ -101,7 +101,7 @@
   }
 
   function updateTabVisibility() {
-    document.querySelectorAll('.tab-opt').forEach(el => {
+    window.MediaSuiteDOM.queryAll('.tab-opt').forEach(el => {
       el.classList.toggle('hidden', el.dataset.for !== state.tab);
     });
   }
@@ -212,7 +212,7 @@
   $('tabbar').addEventListener('click', e => {
     const btn = e.target.closest('.tab');
     if (!btn) return;
-    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    window.MediaSuiteDOM.queryAll('.tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     state.tab = btn.dataset.tab;
     showView('main');
@@ -222,25 +222,25 @@
     }
   });
 
-  document.querySelectorAll('[data-view]').forEach(btn => {
+  window.MediaSuiteDOM.queryAll('[data-view]').forEach(btn => {
     btn.addEventListener('click', () => showView(btn.dataset.view));
   });
-  document.querySelectorAll('[data-close-view]').forEach(btn => {
+  window.MediaSuiteDOM.queryAll('[data-close-view]').forEach(btn => {
     btn.addEventListener('click', () => showView('main'));
   });
 
   $('confidenceFilters').addEventListener('click', e => {
     const pill = e.target.closest('.filter-pill');
     if (!pill) return;
-    document.querySelectorAll('.filter-pill').forEach(p => p.classList.remove('active'));
+    window.MediaSuiteDOM.queryAll('.filter-pill').forEach(p => p.classList.remove('active'));
     pill.classList.add('active');
     state.filter = pill.dataset.filter;
     renderItems();
   });
 
-  document.querySelectorAll('.size-btn').forEach(btn => {
+  window.MediaSuiteDOM.queryAll('.size-btn').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.size-btn').forEach(b => b.classList.remove('active'));
+      window.MediaSuiteDOM.queryAll('.size-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       const pane = $('previewPane');
       pane.classList.remove('size-md', 'size-lg', 'size-xl');
@@ -477,7 +477,7 @@
     } catch (err) { toast(err.message, 6000); }
   }
   $('btnSaveSettings').addEventListener('click', saveSettings);
-  document.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', saveSettings));
+  window.MediaSuiteDOM.queryAll('[data-save]').forEach(b => b.addEventListener('click', saveSettings));
 
   // Quick toggle sync
   ['chkSibling', 'chkAlbumLock', 'chkSeriesLock', 'chkBarcode'].forEach(id => {
@@ -556,20 +556,60 @@
       apiKeys: { tmdb: $('setKeyTmdb').value.trim(), acoustid: $('setKeyAcoustid').value.trim(), comicvine: $('setKeyComicvine').value.trim() },
       plex: { url: $('setPlexUrl').value.trim(), token: $('setPlexToken').value.trim() } };
   }
-  function showResult(r) {
-    const el = $('res-' + r.service);
+  function testButton(service) {
+    return window.MediaSuiteDOM.queryAll('[data-test]').find(b => b.dataset.test === service) || null;
+  }
+  function resultElement(service) {
+    if (!service) return null;
+    let el = document.getElementById('res-' + service);
+    if (el) return el;
+    const btn = testButton(service);
+    if (btn) {
+      el = document.createElement('div');
+      el.id = 'res-' + service;
+      el.className = 'test-result';
+      const field = btn.closest('.field') || btn.parentElement;
+      if (field) { field.appendChild(el); return el; }
+    }
+    return null;
+  }
+  function showResult(r, fallbackService) {
+    r = r || {};
+    const service = r.service || fallbackService;
+    const text = (r.ok ? '✔ ' : '✘ ') + (r.label || service || 'Connection') + ': ' + (r.message || (r.ok ? 'Connected' : 'Connection failed'));
+    const el = resultElement(service);
+    if (!el) { toast(text, 6000); return; }
     el.className = 'test-result ' + (r.ok ? 'good' : 'bad');
-    el.textContent = (r.ok ? '✔ ' : '✘ ') + (r.label || r.service) + ': ' + r.message;
+    el.textContent = text;
   }
   async function runTest(service) {
-    const list = service === 'all' ? [...document.querySelectorAll('[data-test]')].map(b => b.dataset.test) : [service];
-    list.forEach(s => { $('res-' + s).className = 'test-result'; $('res-' + s).textContent = 'Testing…'; });
+    const list = service === 'all' ? window.MediaSuiteDOM.queryAll('[data-test]').map(b => b.dataset.test) : [service];
+    list.forEach(s => {
+      const el = resultElement(s);
+      if (el) { el.className = 'test-result'; el.textContent = 'Testing…'; }
+    });
     try {
-      const r = await api('/api/test-key', { method: 'POST', body: { service, settings: liveKeys() } });
-      (r.results || [r]).forEach(showResult);
+      let settings = {};
+      try {
+        settings = liveKeys();
+        if (typeof window.MediaSuiteV103Settings === 'function') settings = { ...settings, ...window.MediaSuiteV103Settings() };
+      } catch (err) {
+        // Use the saved settings if a form field could not be read.
+        toast('Could not read every form field; testing saved settings. ' + err.message, 6000);
+      }
+      const r = await api('/api/test-key', { method: 'POST', body: { service, settings } });
+      if (service === 'all') {
+        const results = Array.isArray(r.results) ? r.results : [];
+        list.forEach(s => {
+          const found = results.find(x => x && x.service === s);
+          showResult(found || { service: s, ok: false, message: 'No test result returned' }, s);
+        });
+      } else {
+        showResult(r, service);
+      }
     } catch (err) { list.forEach(s => showResult({ service: s, ok: false, message: err.message })); }
   }
-  document.querySelectorAll('[data-test]').forEach(b => b.addEventListener('click', () => runTest(b.dataset.test)));
+  window.MediaSuiteDOM.queryAll('[data-test]').forEach(b => b.addEventListener('click', () => runTest(b.dataset.test)));
   $('btnTestAll').addEventListener('click', () => runTest('all'));
 
   const destEl = t => $('setDest' + TABS[t][0]);
