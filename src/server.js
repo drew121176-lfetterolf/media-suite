@@ -4,7 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const { ConfigStore, deepMerge } = require('./core/config');
+const { ConfigStore, deepMerge, DEFAULT_SETTINGS } = require('./core/config');
+const SettingsSecrets = require('./core/settings-secrets');
 const { testService, SERVICES } = require('./core/key-test');
 const { tokensFor, previewTemplate, TABS } = require('./core/template-preview');
 const { resolveInside, createFolder } = require('./core/safe-path');
@@ -108,7 +109,7 @@ function createApp(opts = {}) {
       const pathname = u.pathname;
 
       // Static icon & public files
-      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/dom-safe.js' || pathname === '/icon.png')) {
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/dom-safe.js' || pathname === '/settings-protection.js' || pathname === '/icon.png')) {
         const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         let filePath = path.join(publicDir, rel);
         if (rel === 'icon.png' && !fs.existsSync(filePath)) {
@@ -156,9 +157,25 @@ function createApp(opts = {}) {
         return sendJson(res, 200, updated);
       }
 
+      if (req.method === 'POST' && pathname === '/api/settings/clear-secret') {
+        const body = await readJsonBody(req);
+        if (!body || body.confirm !== true) return sendJson(res, 400, { error: 'Confirm that you want to clear this key or password.' });
+        return sendJson(res, 200, config.clearSecret(body.field));
+      }
+
+      if (req.method === 'GET' && pathname === '/api/settings/recovery') {
+        return sendJson(res, 200, config.recoveryStatus());
+      }
+
+      if (req.method === 'POST' && pathname === '/api/settings/recovery') {
+        const body = await readJsonBody(req);
+        const result = config.restoreMissingSecrets(body && body.backupId);
+        return sendJson(res, 200, result);
+      }
+
       if (req.method === 'POST' && pathname === '/api/test-key') {
         const body = await readJsonBody(req);
-        const merged = deepMerge(config.get(), body.settings || {});
+        const merged = deepMerge(config.get(), SettingsSecrets.protectPatch(SettingsSecrets.isObject(body.settings) ? body.settings : {}, config.get(), DEFAULT_SETTINGS));
         if (body.service === 'all') {
           const results = await Promise.all(Object.keys(SERVICES).map(s => testService(s, merged, fetchFn)));
           return sendJson(res, 200, { results });
@@ -663,6 +680,7 @@ if (require.main === module) {
   const PORT = Number(process.env.PORT || 8788);
   const HOST = process.env.HOST || '0.0.0.0';
   const app = createApp();
+  app.config.checkOnStartup();
   app.server.listen(PORT, HOST, () => {
     console.log(`[Media Suite v${VERSION}] Listening on http://${HOST}:${PORT}`);
     app.docker.onStartup().catch(e => console.log('[docker] ' + e.message));

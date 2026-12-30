@@ -489,9 +489,13 @@
 
       syncTransferMode(s.mode);
       syncToolbarOutputMode();
+      window.MediaSuiteProtection.record(s, 'connections');
       loadBackups();
-    } catch {}
+    } catch {
+      window.MediaSuiteProtection.showLoadProblem();
+    }
   }
+  window.MediaSuiteReloadConnections = loadV103Settings;
 
   function gatherV103Patch() {
     const keepRaw = ($('setBackupKeep')?.value || '7').trim().toLowerCase();
@@ -539,7 +543,9 @@
     btn.addEventListener('click', () => {
       setTimeout(async () => {
         try {
-          vState.settings = await api('/api/settings', { method: 'POST', body: gatherV103Patch() });
+          if (!window.MediaSuiteProtection.canSave()) return;
+          vState.settings = await api('/api/settings', { method: 'POST', body: window.MediaSuiteProtection.stripUnchanged(gatherV103Patch()) });
+          window.MediaSuiteProtection.record(vState.settings, 'saved');
           syncToolbarOutputMode();
         } catch {}
       }, 150);
@@ -599,6 +605,7 @@
           try {
             await api('/api/backup/restore', { method: 'POST', body: { filePath: btn.dataset.restore } });
             toast('Settings restored!');
+            window.MediaSuiteProtection.refreshRecovery();
             if (window.MediaSuiteReloadSettings) {
               try { await window.MediaSuiteReloadSettings(); } catch {}
             }
@@ -611,7 +618,11 @@
 
   $('btnBackupNow')?.addEventListener('click', async () => {
     try {
-      await api('/api/settings', { method: 'POST', body: gatherV103Patch() });
+      if (window.MediaSuiteProtection.canSave()) {
+        await api('/api/settings', { method: 'POST', body: window.MediaSuiteProtection.stripUnchanged(gatherV103Patch()) });
+      } else {
+        toast('Settings have not loaded; backing up the saved settings only.');
+      }
       const res = await api('/api/backup/now', { method: 'POST', body: {} });
       $('backupMsg').textContent = '✓ Saved ' + res.filename;
       toast('Backup created: ' + res.filename);

@@ -285,6 +285,8 @@
         </div>
         <div class="inline"><button class="btn btn-secondary" id="btnTestAll">Test All</button><button class="btn btn-primary" data-save>Save Settings</button><button class="btn btn-ghost" data-close-view>Back to Tabs</button></div>
       </div>
+            <div id="settingsRecovery" class="hidden" role="alert" style="margin-bottom:14px;padding:12px 14px;border:1px solid #d9a441;border-radius:8px;background:rgba(217,164,65,.12)"></div>
+      <div id="settingsLoadWarning" class="hidden" role="alert" style="margin-bottom:14px;padding:12px 14px;border:1px solid #d9a441;border-radius:8px">Settings could not be loaded completely. Saving the full form is disabled until they load. <button type="button" class="btn btn-secondary btn-sm" id="btnReloadSettings">Reload Settings</button></div>
       <div class="settings-grid">
         <div class="settings-box settings-box-wide">
           <h3>Connections &middot; Sonarr, Radarr, Lidarr, Prowlarr &amp; Deluge</h3>
@@ -491,8 +493,9 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/dom-safe.js?v=1.0.3-beta.3"></script>
-  <script src="/app.js?v=1.0.3-beta.3"></script>
-  <script src="/v103.js?v=1.0.3-beta.3"></script>
+  <script src="/dom-safe.js?v=1.0.3-beta.4"></script>
+  <script src="/settings-protection.js?v=1.0.3-beta.4"></script>
+  <script src="/app.js?v=1.0.3-beta.4"></script>
+  <script src="/v103.js?v=1.0.3-beta.4"></script>
 </body>
 </html>

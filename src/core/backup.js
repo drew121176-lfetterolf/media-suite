@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { migrateTransferSettings, logTransferMigration } = require('./transfer-mode');
+const S = require('./settings-secrets');
 
 const DEFAULT_BACKUP_DIR = '/media/appdata/media-suite-backups';
 const BACKUP_PREFIX = 'media-suite-backup-';
@@ -80,7 +81,9 @@ class BackupManager {
 
     fs.mkdirSync(dir, { recursive: true });
     const now = opts.now instanceof Date ? opts.now : new Date();
-    const filename = `${BACKUP_PREFIX}${formatBackupStamp(now)}.json`;
+    let filename = `${BACKUP_PREFIX}${formatBackupStamp(now)}.json`;
+    const originalStem = filename.slice(0, -5);
+    for (let i = 1; fs.existsSync(path.join(dir, filename)); i++) filename = originalStem + '-' + i + '.json';
     const filePath = path.join(dir, filename);
 
     const payload = {
@@ -139,6 +142,20 @@ class BackupManager {
       try {
         const st = fs.statSync(full);
         if (st.mtimeMs < cutoffMs) {
+          // Keep expired backups when they are the only copy of currently missing credentials.
+          const current = this.configStore.get();
+          let oldSettings = null;
+          try { oldSettings = JSON.parse(fs.readFileSync(full, 'utf8')).settings; } catch {}
+          if (S.isObject(current) && S.isObject(oldSettings)) {
+            const cleared = S.isObject(current.clearedCredentials) ? current.clearedCredentials : {};
+            const missing = [...S.collectSecrets(oldSettings)].filter(([field, entry]) =>
+              S.usable(entry.value) && !S.hasValue(S.getAt(current, entry.path)) && !S.own(cleared, field));
+            const alternatives = this.configStore.recoveryCandidates().filter(c =>
+              c.filePath !== path.resolve(full) && c.mtimeMs >= cutoffMs);
+            const onlyCopy = missing.some(([, entry]) =>
+              !alternatives.some(c => S.getAt(c.settings, entry.path) === entry.value));
+            if (onlyCopy) continue;
+          }
           fs.unlinkSync(full);
           removed.push(name);
           const gcdCompanion = full.replace(/\.json$/, '.gcd.db');
@@ -201,7 +218,7 @@ class BackupManager {
       : parsed.settings;
 
     const migration = migrateTransferSettings(nextSettings);
-    const saved = this.configStore.save(migration.settings);
+    const saved = this.configStore.saveWithBackup(migration.settings, 'before-backup-restore');
     if (migration.migrated) logTransferMigration(migration.changed, 'restored backup');
 
     if (this.rules && Array.isArray(parsed.learnedRules)) {

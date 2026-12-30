@@ -1,0 +1,107 @@
+{
+  "ollamaUrl": "http://custom-ollama:11434",
+  "ollamaModel": "custom-model",
+  "ollamaNumCtx": "",
+  "whisperUrl": "http://custom-whisper:9000",
+  "apiKeys": {
+    "tmdb": "test-tmdb",
+    "tvdb": "test-tvdb",
+    "acoustid": "test-acoustid",
+    "comicvine": "test-comicvine"
+  },
+  "metronUser": "test-metron-user",
+  "metronPassword": "test-metron-password",
+  "animeTitleLanguage": "english",
+  "learnMatches": true,
+  "freeLookups": true,
+  "gcdDbPath": "",
+  "gcdImportDir": "",
+  "dockerAutoStart": {
+    "enabled": true,
+    "stopOnExit": false,
+    "containers": "ollama, Whisper-asr"
+  },
+  "plex": {
+    "url": "http://127.0.0.1:1/plex",
+    "token": "test-plex",
+    "autoRefresh": false,
+    "vramGuard": true,
+    "sections": {
+      "movies": "",
+      "tv": "",
+      "anime": "",
+      "animeMovies": "",
+      "music": "",
+      "comics": ""
+    }
+  },
+  "quietHours": {
+    "enabled": false,
+    "startHour": 18,
+    "endHour": 23
+  },
+  "mode": "move",
+  "cleanupEmptyFolders": true,
+  "cleanupJunkFiles": true,
+  "junkFilenames": [
+    "Thumbs.db",
+    ".DS_Store",
+    "desktop.ini",
+    "sample.mkv"
+  ],
+  "folderSiblingContext": false,
+  "folderAlbumLock": false,
+  "folderSeriesLock": false,
+  "comicBarcodeScan": true,
+  "writeComicInfo": true,
+  "writeAudioTags": false,
+  "cbrBackupMode": "delete",
+  "cbrBackupDir": "/media/_CBR_Backup",
+  "destinations": {
+    "movies": "/media/Movies",
+    "tv": "/media/TV",
+    "anime": "/media/Anime",
+    "animeMovies": "/media/Anime Movies",
+    "music": "/media/Music",
+    "comics": "/media/Comics"
+  },
+  "templates": {
+    "movies": "{title} ({year}){tmdbTag}/{title} ({year}){editionTag}{specTag}.{ext}",
+    "tv": "custom/{series}.{ext}",
+    "anime": "{series} ({year})/Season {season2}/{series} - S{season2}E{episode2}{episodeEnd} - {epTitle}{audioTag}{subTag}{specTag}.{ext}",
+    "animeMovies": "{title} ({year})/{title} ({year}){audioTag}{specTag}.{ext}",
+    "music": "{artist}/{album} ({year})/{discDir}{track2} - {title}.{ext}",
+    "comics": "{series} - {issue} ({publisher}) - {date}.{ext}"
+  },
+  "settingsVersion": 2,
+  "arr": {
+    "sonarr": {
+      "url": "http://127.0.0.1:1/sonarr",
+      "apiKey": "test-sonarr"
+    },
+    "radarr": {
+      "url": "http://127.0.0.1:1/radarr",
+      "apiKey": "test-radarr"
+    },
+    "lidarr": {
+      "url": "http://127.0.0.1:1/lidarr",
+      "apiKey": "test-lidarr"
+    },
+    "prowlarr": {
+      "url": "http://127.0.0.1:1/prowlarr",
+      "apiKey": "test-prowlarr"
+    }
+  },
+  "deluge": {
+    "url": "http://127.0.0.1:1/deluge",
+    "password": "test-deluge"
+  },
+  "outputMode": {
+    "tv": "library"
+  },
+  "customFutureSetting": {
+    "nested": {
+      "keep": true
+    }
+  }
+}

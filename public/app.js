@@ -63,7 +63,13 @@
   }
 
   async function loadSettings() {
-    const s = await api('/api/settings');
+    let s;
+    try {
+      s = await api('/api/settings');
+    } catch (err) {
+      window.MediaSuiteProtection.showLoadProblem();
+      throw err;
+    }
     state.settings = s;
     $('chkSibling').checked = !!s.folderSiblingContext;
     $('chkAlbumLock').checked = !!s.folderAlbumLock;
@@ -99,6 +105,7 @@
     $('setDestComics').value = (s.destinations && s.destinations.comics) || '/media/Comics';
     $('setTplComics').value = (s.templates && s.templates.comics) || '';
     fillExtra(s);
+    window.MediaSuiteProtection.record(s, 'main');
   }
 
   function updateTabVisibility() {
@@ -114,7 +121,7 @@
     $('viewUndo').classList.toggle('hidden', viewName !== 'undo');
     $('viewSettings').classList.toggle('hidden', viewName !== 'settings');
     if (viewName === 'undo') loadUndoHistory();
-    if (viewName === 'settings') { loadGcd(); loadRules(); }
+    if (viewName === 'settings') { loadGcd(); loadRules(); window.MediaSuiteProtection.refreshRecovery(); }
   }
 
   function renderItems() {
@@ -425,6 +432,7 @@
 
   // Settings save
   async function saveSettings() {
+    if (!window.MediaSuiteProtection.canSave()) return;
     const patch = {
       ollamaUrl: $('setOllamaUrl').value.trim(),
       ollamaModel: $('setOllamaModel').value.trim(),
@@ -472,7 +480,9 @@
       }
     };
     try {
-      state.settings = await api('/api/settings', { method: 'POST', body: { ...patch, ...extraSettings() } });
+      state.settings = await api('/api/settings', { method: 'POST', body: window.MediaSuiteProtection.stripUnchanged({ ...patch, ...extraSettings() }) });
+      window.MediaSuiteProtection.record(state.settings, 'saved');
+      window.MediaSuiteProtection.refreshRecovery();
       toast('Settings saved');
       loadStatus();
     } catch (err) { toast(err.message, 6000); }

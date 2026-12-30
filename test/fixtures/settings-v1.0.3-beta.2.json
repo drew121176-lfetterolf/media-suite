@@ -1,0 +1,165 @@
+{
+  "ollamaUrl": "http://custom-ollama:11434",
+  "ollamaModel": "custom-model",
+  "ollamaNumCtx": "",
+  "whisperUrl": "http://custom-whisper:9000",
+  "apiKeys": {
+    "tmdb": "test-tmdb",
+    "tvdb": "test-tvdb",
+    "acoustid": "test-acoustid",
+    "comicvine": "test-comicvine"
+  },
+  "metronUser": "test-metron-user",
+  "metronPassword": "test-metron-password",
+  "writeMetronInfo": true,
+  "grayvenFallback": false,
+  "arr": {
+    "sonarr": {
+      "url": "http://127.0.0.1:1/sonarr",
+      "apiKey": "test-sonarr"
+    },
+    "radarr": {
+      "url": "http://127.0.0.1:1/radarr",
+      "apiKey": "test-radarr"
+    },
+    "lidarr": {
+      "url": "http://127.0.0.1:1/lidarr",
+      "apiKey": "test-lidarr"
+    },
+    "prowlarr": {
+      "url": "http://127.0.0.1:1/prowlarr",
+      "apiKey": "test-prowlarr"
+    }
+  },
+  "arrOptions": {
+    "identifyFromArr": true,
+    "readQueuesAndHistory": true,
+    "acceptWebhooks": true,
+    "showMatchedBadge": true,
+    "triggerRescanAfterMove": true,
+    "aiCheckUnableToImport": true,
+    "askBeforeSendingMatch": true
+  },
+  "deluge": {
+    "url": "http://127.0.0.1:1/deluge",
+    "password": "test-deluge",
+    "onlyProcessCompleted": true,
+    "autoCheck": true,
+    "checkIntervalMin": 5,
+    "autoAddReady": true,
+    "autoRenameGreen": false
+  },
+  "pathMappings": [
+    {
+      "from": "/data2",
+      "to": "/media/Video Editing/Needs To Be Edited",
+      "label": "Deluge Completed (/data2)"
+    },
+    {
+      "from": "/data",
+      "to": "/mnt/user/DelugeVPN",
+      "label": "Deluge Active (/data)"
+    },
+    {
+      "from": "/mnt/user",
+      "to": "/media",
+      "label": "Unraid Host Share (/mnt/user -> /media)"
+    }
+  ],
+  "qualityProtection": {
+    "enabled": true,
+    "holdingDir": "/media/Video Editing/Needs To Be Edited/_Holding",
+    "recycleDir": "/media/Video Editing/Needs To Be Edited/_Recycle"
+  },
+  "backup": {
+    "autoEnabled": false,
+    "keepDays": 7,
+    "includeApiKeys": true,
+    "includeGcdDb": false
+  },
+  "animeTitleLanguage": "english",
+  "learnMatches": true,
+  "freeLookups": true,
+  "gcdDbPath": "",
+  "gcdImportDir": "",
+  "dockerAutoStart": {
+    "enabled": true,
+    "stopOnExit": false,
+    "containers": "ollama, Whisper-asr"
+  },
+  "plex": {
+    "url": "http://127.0.0.1:1/plex",
+    "token": "test-plex",
+    "autoRefresh": false,
+    "vramGuard": true,
+    "sections": {
+      "movies": "",
+      "tv": "",
+      "anime": "",
+      "animeMovies": "",
+      "music": "",
+      "comics": ""
+    }
+  },
+  "quietHours": {
+    "enabled": false,
+    "startHour": 18,
+    "endHour": 23
+  },
+  "mode": "move",
+  "cleanupEmptyFolders": true,
+  "cleanupJunkFiles": true,
+  "junkFilenames": [
+    "Thumbs.db",
+    ".DS_Store",
+    "desktop.ini",
+    "sample.mkv"
+  ],
+  "folderSiblingContext": false,
+  "folderAlbumLock": false,
+  "folderSeriesLock": false,
+  "comicBarcodeScan": true,
+  "writeComicInfo": true,
+  "writeAudioTags": false,
+  "cbrBackupMode": "delete",
+  "cbrBackupDir": "/media/_CBR_Backup",
+  "outputMode": {
+    "movies": "staging",
+    "tv": "library",
+    "anime": "staging",
+    "animeMovies": "staging",
+    "music": "staging",
+    "comics": "staging"
+  },
+  "stagingPaths": {
+    "movies": "/media/Video Editing/Needs To Be Edited/_Movie",
+    "tv": "/media/Video Editing/Needs To Be Edited/_TV",
+    "anime": "/media/Video Editing/Needs To Be Edited/_TV",
+    "animeMovies": "/media/Video Editing/Needs To Be Edited/_Movie",
+    "music": "/media/Video Editing/Needs To Be Edited/_Music",
+    "comics": "/media/Video Editing/Needs To Be Edited/_Comics"
+  },
+  "libraryVideosRoot": "/media/Media/Videos",
+  "destinations": {
+    "movies": "/media/Media/Videos/Movies",
+    "tv": "/media/Media/Videos/TV",
+    "anime": "/media/Media/Videos/Anime TV",
+    "animeMovies": "/media/Media/Videos/Anime Movies",
+    "music": "/media/Media/Music",
+    "comics": "/media/Comics"
+  },
+  "templates": {
+    "movies": "{title} [{year}]{tmdbTag}/{title} [{year}]{editionTag}{audioLangTag}{videoTag} [{dt}].{ext}",
+    "tv": "custom/{series}.{ext}",
+    "anime": "{series}/{series} - {s00e00} - {epTitle}{audioLangTag}{videoTag} [{dt}].{ext}",
+    "animeMovies": "{title} [{year}]{tmdbTag}/{title} [{year}]{editionTag}{audioLangTag}{videoTag} [{dt}].{ext}",
+    "music": "{artist}/{album}/{title} [{year}]{khzTag}.{ext}",
+    "comics": "{series} - {issue} ({publisher}) - {date}.{ext}"
+  },
+  "settingsVersion": 3,
+  "customFutureSetting": {
+    "nested": {
+      "keep": true
+    }
+  }
+}

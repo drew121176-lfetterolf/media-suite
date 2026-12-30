@@ -72,9 +72,19 @@ test('transfer migration: old defaults switch once to Safe Move and preserve eve
     const log = t.mock.method(console, 'log', (...args) => logs.push(args.join(' ')));
     const first = new ConfigStore(f.configDir);
     assert.equal(first.get().mode, 'move');
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
-      ...saved, mode: 'move', transferModeMigratedV103: true
-    });
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(disk.settingsVersion, 4);
+    assert.equal(disk.mode, 'move');
+    assert.equal(disk.transferModeMigratedV103, true);
+    for (const key of ['cleanupEmptyFolders', 'cleanupJunkFiles', 'writeComicInfo', 'customSetting']) {
+      assert.deepEqual(disk[key], saved[key]);
+    }
+    assert.equal(disk.apiKeys.tmdb, 'test-key');
+    assert.equal(disk.templates.tv, 'custom/{series}.{ext}');
+    assert.equal(disk.outputMode.tv, 'library');
+    const backups = fs.readdirSync(path.join(f.configDir, 'settings-backups'));
+    assert.equal(backups.length, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.configDir, 'settings-backups', backups[0]), 'utf8')), saved);
     new ConfigStore(f.configDir);
     assert.equal(logs.filter(l => l.includes('Transfer Mode')).length, 1);
 
