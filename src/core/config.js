@@ -347,6 +347,12 @@ class ConfigStore {
     next.settingsVersion = Math.max(SETTINGS_VERSION, Number(next.settingsVersion) || 0);
     next[MIGRATION_FLAG] = true;
     this.writeSettings(next);
+    try {
+      const disk = this.readDisk();
+      if (!disk || JSON.stringify(disk.data) !== JSON.stringify(next)) throw new Error('The settings file does not match the saved data');
+    } catch (err) {
+      throw S.bad('Could not verify saved settings on disk: ' + err.message, 500);
+    }
     this.settings = next;
     this.migrationPending = false;
     this.loadError = null;

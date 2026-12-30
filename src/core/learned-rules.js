@@ -56,6 +56,21 @@ class LearnedRules {
   }
   row(r) { const mapping = JSON.parse(r.mapping); return { id: r.id, tab: r.tab, pattern: r.pattern, mapping, mapped: describe(r.tab, mapping), createdAt: r.created_at }; }
   list() { return this.db.prepare('SELECT * FROM learned_rules ORDER BY created_at DESC, id DESC').all().map(r => this.row(r)); }
+  replaceAll(list) {
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec('DELETE FROM learned_rules');
+      const insert = this.db.prepare('INSERT OR REPLACE INTO learned_rules (tab, pattern, mapping, created_at) VALUES (?, ?, ?, ?)');
+      for (const r of list) {
+        insert.run(String(r.tab), String(r.pattern || r.key), JSON.stringify(r.mapping), Number(r.createdAt) || Date.now());
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   remove(id) { return this.db.prepare('DELETE FROM learned_rules WHERE id = ?').run(Number(id)).changes > 0; }
   clear() { return this.db.prepare('DELETE FROM learned_rules').run().changes; }
 

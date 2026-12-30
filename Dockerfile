@@ -32,6 +32,7 @@ COPY package.json ./
 COPY icon.png ./icon.png
 COPY src/ ./src/
 COPY public/ ./public/
+COPY media-suite-keys.txt ./media-suite-keys.txt
 COPY entrypoint.sh /entrypoint.sh
 
 RUN chmod +x /entrypoint.sh && mkdir -p /media /config

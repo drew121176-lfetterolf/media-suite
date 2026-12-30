@@ -22,6 +22,9 @@
   let toastTimer;
   function toast(msg, ms = 3200) {
     const t = $('toast');
+    const failed = /^Settings save failed:/.test(msg);
+    t.style.background = failed ? '#ef4444' : '';
+    t.style.color = failed ? '#ffffff' : '';
     t.textContent = msg;
     t.classList.remove('hidden');
     clearTimeout(toastTimer);
@@ -70,6 +73,7 @@
       window.MediaSuiteProtection.showLoadProblem();
       throw err;
     }
+    const edits = window.MediaSuiteProtection.captureEdits();
     state.settings = s;
     $('chkSibling').checked = !!s.folderSiblingContext;
     $('chkAlbumLock').checked = !!s.folderAlbumLock;
@@ -106,6 +110,7 @@
     $('setTplComics').value = (s.templates && s.templates.comics) || '';
     fillExtra(s);
     window.MediaSuiteProtection.record(s, 'main');
+    window.MediaSuiteProtection.restoreEdits(edits);
   }
 
   function updateTabVisibility() {
@@ -432,8 +437,19 @@
   });
 
   // Settings save
+  let savingSettings = false;
   async function saveSettings() {
-    if (!window.MediaSuiteProtection.canSave()) return;
+    const protection = window.MediaSuiteProtection;
+    if (!protection.canSave()) {
+      protection.showSaveError('Settings have not finished loading. Your changes were not saved. Reload Settings and try again.');
+      return false;
+    }
+    if (savingSettings) {
+      toast('Settings are still being saved. Please wait a moment.', 4000);
+      return false;
+    }
+    savingSettings = true;
+    try {
     const patch = {
       ollamaUrl: $('setOllamaUrl').value.trim(),
       ollamaModel: $('setOllamaModel').value.trim(),
@@ -480,16 +496,44 @@
         animeMovies: $('setTplAnimeMovies').value.trim()
       }
     };
-    try {
-      state.settings = await api('/api/settings', { method: 'POST', body: window.MediaSuiteProtection.stripUnchanged({ ...patch, ...extraSettings() }) });
-      window.MediaSuiteProtection.record(state.settings, 'saved');
-      window.MediaSuiteProtection.refreshRecovery();
+      if (typeof window.MediaSuiteCollectV103Settings !== 'function') {
+        throw new Error('The connection settings did not load. Reload the page and try again.');
+      }
+      const combined = { ...patch, ...extraSettings(), ...window.MediaSuiteCollectV103Settings() };
+      protection.checkNewCredentials(combined);
+      const body = protection.stripUnchanged(combined);
+      const edited = protection.captureEdits();
+      let saved;
+      try {
+        saved = await protection.post('/api/settings', body);
+      } catch (err) {
+        throw err;
+      }
+      const persisted = await protection.get('/api/settings');
+      protection.verifySaved(body, saved);
+      protection.verifySaved(body, persisted);
+      state.settings = persisted;
+      protection.record(persisted, 'saved');
+      protection.clearSavedEdits(edited);
+      if (window.MediaSuiteSavedV103) window.MediaSuiteSavedV103(persisted);
+      protection.showSaveError('');
       toast('Settings saved');
+      protection.refreshRecovery();
       loadStatus();
       if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
-    } catch (err) { toast(err.message, 6000); }
+      return true;
+    } catch (err) {
+      const message = 'Settings save failed: ' + (err && err.message ? err.message : String(err));
+      protection.showSaveError(message);
+      toast(message, 8000);
+      return false;
+    } finally {
+      savingSettings = false;
+    }
   }
   $('btnSaveSettings').addEventListener('click', saveSettings);
+  window.MediaSuiteSaveAllSettings = saveSettings;
+  window.MediaSuiteLoadStatus = loadStatus;
   window.MediaSuiteDOM.queryAll('[data-save]').forEach(b => b.addEventListener('click', saveSettings));
 
   $('setMode').addEventListener('change', () => {

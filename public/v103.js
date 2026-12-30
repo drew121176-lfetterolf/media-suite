@@ -87,8 +87,12 @@
     selOut.addEventListener('change', async () => {
       const mode = selOut.value;
       try {
-        const updated = await api('/api/settings', { method: 'POST', body: { outputMode: { [vState.currentMediaTab]: mode } } });
+        const tab = vState.currentMediaTab;
+        const updated = await api('/api/settings', { method: 'POST', body: { outputMode: { [tab]: mode } } });
         vState.settings = updated;
+        const ids = { movies: 'setOutMovies', tv: 'setOutTv', anime: 'setOutAnime', animeMovies: 'setOutAnimeMovies', music: 'setOutMusic', comics: 'setOutComics' };
+        const setting = Array.from(document.querySelectorAll('[id]')).find(e => e.id === ids[tab]);
+        if (setting) { setting.value = mode; window.MediaSuiteProtection.forgetEdit(setting.id); }
         toast(`${vState.currentMediaTab}: output set to ${mode === 'library' ? 'Library' : 'Staging'}`);
       } catch (e) { toast(e.message); }
     });
@@ -426,6 +430,7 @@
   async function loadV103Settings() {
     try {
       const s = await api('/api/settings');
+      const edits = window.MediaSuiteProtection.captureEdits();
       vState.settings = s;
       const host = location.origin;
       if ($('whSonarr')) $('whSonarr').value = host + '/api/webhook/sonarr';
@@ -475,6 +480,7 @@
       syncTransferMode(s.mode);
       syncToolbarOutputMode();
       window.MediaSuiteProtection.record(s, 'connections');
+      window.MediaSuiteProtection.restoreEdits(edits);
       loadBackups();
     } catch {
       window.MediaSuiteProtection.showLoadProblem();
@@ -494,7 +500,7 @@
       },
       deluge: {
         url: $('setDelugeUrl')?.value.trim() || '',
-        password: $('setDelugePass')?.value.trim() || '',
+        password: $('setDelugePass')?.value || '',
         onlyProcessCompleted: Boolean($('setDelugeCompletedOnly')?.checked)
       },
       writeMetronInfo: Boolean($('setWriteMetronInfo')?.checked),
@@ -523,20 +529,12 @@
     };
   }
 
-  // Hook Save Settings button so v1.0.3 fields save alongside v1.0.2 fields
-  window.MediaSuiteDOM.queryAll('[data-save]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      setTimeout(async () => {
-        try {
-          if (!window.MediaSuiteProtection.canSave()) return;
-          vState.settings = await api('/api/settings', { method: 'POST', body: window.MediaSuiteProtection.stripUnchanged(gatherV103Patch()) });
-          if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
-          window.MediaSuiteProtection.record(vState.settings, 'saved');
-          syncToolbarOutputMode();
-        } catch {}
-      }, 150);
-    });
-  });
+  // Both Save Settings buttons use the single atomic save in app.js.
+  window.MediaSuiteCollectV103Settings = gatherV103Patch;
+  window.MediaSuiteSavedV103 = saved => {
+    vState.settings = saved;
+    syncToolbarOutputMode();
+  };
 
   // All Test buttons, including Test All, use the same handler in app.js.
   window.MediaSuiteV103Settings = () => {
@@ -575,6 +573,59 @@
   });
 
   // --- Backup & Restore ---
+  function backupRestoreMessage(text, error = false) {
+    const box = document.getElementById('backupRestoreMessage');
+    if (box) {
+      box.textContent = text;
+      box.className = 'test-result' + (error ? ' bad' : ' good');
+    }
+    toast(text);
+  }
+
+  async function restoreFrom(url, body) {
+    try {
+      const P = window.MediaSuiteProtection;
+      const result = await P.post(url, body);
+      if (!result.ok || !result.settings) throw new Error('Media Suite did not confirm the restore.');
+      const saved = await P.get('/api/settings');
+      const ignored = new Set(['settingsVersion', 'transferModeMigratedV103', 'clearedCredentials']);
+      const expected = Object.fromEntries(Object.entries(result.settings).filter(([k]) => !ignored.has(k)));
+      P.verifySaved(expected, saved);
+      P.discardEdits();
+      if (window.MediaSuiteReloadSettings) await window.MediaSuiteReloadSettings();
+      await loadV103Settings();
+      P.showSaveError('');
+      if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
+      P.refreshRecovery();
+      backupRestoreMessage('Settings restored!');
+    } catch (e) {
+      backupRestoreMessage('Restore failed: ' + e.message, true);
+    }
+  }
+
+  document.getElementById('btnUploadBackup').addEventListener('click', () => {
+    const input = document.getElementById('backupUploadFile');
+    input.value = '';
+    input.click();
+  });
+  document.getElementById('backupUploadFile').addEventListener('change', async event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    try {
+      if (file.size > 30 * 1024 * 1024) throw new Error('The backup file is too large.');
+      let backup;
+      try { backup = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); }
+      catch { throw new Error('Backup file is not valid JSON'); }
+      if (!backup || typeof backup !== 'object' || backup.format !== 'media-suite-backup' || !backup.settings || typeof backup.settings !== 'object' || Array.isArray(backup.settings)) {
+        throw new Error('Not a valid Media Suite backup file');
+      }
+      if (!confirm('Restore settings from ' + file.name + '?')) return;
+      await restoreFrom('/api/backup/upload', { backup, filename: file.name });
+    } catch (e) {
+      backupRestoreMessage('Restore failed: ' + e.message, true);
+    }
+  });
+
   async function loadBackups() {
     const box = $('backupList');
     if (!box) return;
@@ -589,16 +640,7 @@
       window.MediaSuiteDOM.queryAll('[data-restore]', box).forEach(btn => {
         btn.onclick = async () => {
           if (!confirm('Restore settings from ' + btn.dataset.restore + '?')) return;
-          try {
-            await api('/api/backup/restore', { method: 'POST', body: { filePath: btn.dataset.restore } });
-            if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
-            toast('Settings restored!');
-            window.MediaSuiteProtection.refreshRecovery();
-            if (window.MediaSuiteReloadSettings) {
-              try { await window.MediaSuiteReloadSettings(); } catch {}
-            }
-            loadV103Settings();
-          } catch (e) { toast(e.message); }
+          await restoreFrom('/api/backup/restore', { filePath: btn.dataset.restore });
         };
       });
     } catch {}
@@ -607,7 +649,8 @@
   $('btnBackupNow')?.addEventListener('click', async () => {
     try {
       if (window.MediaSuiteProtection.canSave()) {
-        await api('/api/settings', { method: 'POST', body: window.MediaSuiteProtection.stripUnchanged(gatherV103Patch()) });
+        const saved = await window.MediaSuiteSaveAllSettings();
+        if (!saved) throw new Error('Backup was not created because the current settings could not be saved.');
       } else {
         toast('Settings have not loaded; backing up the saved settings only.');
       }
@@ -615,7 +658,10 @@
       $('backupMsg').textContent = '✓ Saved ' + res.filename;
       toast('Backup created: ' + res.filename);
       loadBackups();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      $('backupMsg').textContent = e.message;
+      toast(e.message);
+    }
   });
   $('btnBackupRefresh')?.addEventListener('click', loadBackups);
 

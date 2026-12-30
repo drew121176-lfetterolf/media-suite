@@ -24,6 +24,7 @@ const { DelugeClient } = require('./core/deluge-client');
 const { ConnectionStatus } = require('./core/connection-status');
 const { LocationMemory, listVideoLibraryFolders, VIDEOS_ROOT, MUSIC_LIBRARY_ROOT, COMICS_LIBRARY_ROOT } = require('./core/destinations');
 const { BackupManager } = require('./core/backup');
+const keyImport = require('./core/key-import');
 const { mapPath } = require('./core/path-map');
 const { writeMetronInfoToCbz } = require('./comics/metroninfo-writer');
 
@@ -111,7 +112,7 @@ function createApp(opts = {}) {
       const pathname = u.pathname;
 
       // Static icon & public files
-      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/dom-safe.js' || pathname === '/settings-protection.js' || pathname === '/connection-status.js' || pathname === '/icon.png')) {
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' || pathname === '/style.css' || pathname === '/app.js' || pathname === '/v103.js' || pathname === '/dom-safe.js' || pathname === '/settings-protection.js' || pathname === '/key-import.js' || pathname === '/connection-status.js' || pathname === '/icon.png')) {
         const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
         let filePath = path.join(publicDir, rel);
         if (rel === 'icon.png' && !fs.existsSync(filePath)) {
@@ -121,6 +122,14 @@ function createApp(opts = {}) {
         const ext = path.extname(filePath).toLowerCase();
         const data = fs.readFileSync(filePath);
         res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': data.length, 'Cache-Control': 'no-cache' });
+        res.end(data);
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/keys-template.txt') {
+        const data = Buffer.from(keyImport.template(), 'utf8');
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': data.length,
+          'Content-Disposition': 'attachment; filename="keys-template.txt"', 'Cache-Control': 'no-cache' });
         res.end(data);
         return;
       }
@@ -147,6 +156,7 @@ function createApp(opts = {}) {
 
       if (req.method === 'POST' && pathname === '/api/settings') {
         const body = await readJsonBody(req);
+        if (!SettingsSecrets.isObject(body)) return sendJson(res, 400, { error: 'Settings must be a JSON object' });
         // The active GCD path is only changed by the importer.
         delete body.gcdDbPath; delete body.gcdImportDir;
         if (body.dockerAutoStart && body.dockerAutoStart.containers !== undefined) {
@@ -685,8 +695,25 @@ function createApp(opts = {}) {
       }
       if (req.method === 'POST' && pathname === '/api/backup/restore') {
         const body = await readJsonBody(req);
+        if (!SettingsSecrets.isObject(body) || typeof body.filePath !== 'string') return sendJson(res, 400, { error: 'Choose a backup file to restore.' });
         const resRestore = backupManager.restoreBackup(body.filePath);
         return sendJson(res, 200, resRestore);
+      }
+      if (req.method === 'POST' && pathname === '/api/backup/upload') {
+        const body = await readJsonBody(req, 32 * 1024 * 1024);
+        if (!SettingsSecrets.isObject(body)) return sendJson(res, 400, { error: 'Choose a backup file to restore.' });
+        const filename = typeof body.filename === 'string' ? path.basename(body.filename) : 'uploaded backup';
+        return sendJson(res, 200, backupManager.restoreData(body.backup, 'uploaded file ' + filename));
+      }
+      if (req.method === 'POST' && pathname === '/api/settings/import-keys') {
+        const body = await readJsonBody(req);
+        if (!SettingsSecrets.isObject(body) || typeof body.text !== 'string') return sendJson(res, 400, { error: 'Choose a text file containing keys.' });
+        const parsed = keyImport.parse(body.text);
+        if (body.confirm !== true) return sendJson(res, 200, keyImport.preview(parsed));
+        if (parsed.errors.length) return sendJson(res, 400, { error: parsed.errors.join(' ') });
+        if (!parsed.items.length) return sendJson(res, 400, { error: 'The file contains no recognized values to import.' });
+        const updated = config.saveWithBackup(parsed.patch, 'before-key-import');
+        return sendJson(res, 200, { ok: true, imported: parsed.items.length, items: keyImport.preview(parsed).items, warnings: parsed.warnings, settings: updated });
       }
 
       sendJson(res, 404, { error: 'Not Found' });

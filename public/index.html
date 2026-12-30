@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Media Suite — All-in-One 6-Tab Unraid Media Renamer</title>
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="stylesheet" href="/style.css?v=1.0.3-beta.5" />
+  <link rel="stylesheet" href="/style.css?v=1.0.3-beta.6" />
 </head>
 <body>
   <header class="topbar">
@@ -287,6 +287,18 @@
       </div>
             <div id="settingsRecovery" class="hidden" role="alert" style="margin-bottom:14px;padding:12px 14px;border:1px solid #d9a441;border-radius:8px;background:rgba(217,164,65,.12)"></div>
       <div id="settingsLoadWarning" class="hidden" role="alert" style="margin-bottom:14px;padding:12px 14px;border:1px solid #d9a441;border-radius:8px">Settings could not be loaded completely. Saving the full form is disabled until they load. <button type="button" class="btn btn-secondary btn-sm" id="btnReloadSettings">Reload Settings</button></div>
+      <div id="settingsSaveError" data-settings-error class="hidden" role="alert" style="margin-bottom:14px;padding:12px 14px;border:1px solid #ef4444;border-radius:8px;background:rgba(239,68,68,.15);overflow-wrap:anywhere"></div>
+      <div class="settings-box settings-box-wide" id="keyImportSection" style="margin-bottom:14px">
+        <h3>Import API Keys</h3>
+        <div class="hint" style="margin-bottom:8px">Choose a plain text file with one NAME=value per line. You can review the values before anything is saved.</div>
+        <div class="inline" style="flex-wrap:wrap">
+          <button type="button" class="btn btn-secondary" id="btnImportKeys">Import Keys — Browse for .txt</button>
+          <input type="file" id="keyImportFile" accept=".txt,text/plain" hidden />
+          <a href="/keys-template.txt" download="keys-template.txt" id="downloadKeysTemplate">Download keys template</a>
+        </div>
+        <div id="keyImportMessage" class="test-result" role="status"></div>
+        <div id="keyImportPreview" class="hidden" style="margin-top:10px"></div>
+      </div>
       <div class="settings-grid">
         <div class="settings-box settings-box-wide">
           <h3>Connections &middot; Sonarr, Radarr, Lidarr, Prowlarr &amp; Deluge</h3>
@@ -429,6 +441,11 @@
             </div>
             <div>
               <h4>Saved Backups (Restore from file)</h4>
+              <div class="inline" style="margin-bottom:10px;flex-wrap:wrap">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnUploadBackup">Upload and Restore Backup</button>
+                <input type="file" id="backupUploadFile" accept=".json,application/json" hidden />
+              </div>
+              <div id="backupRestoreMessage" class="test-result" role="status"></div>
               <div id="backupList" class="backup-list"><div class="hint">No backups listed yet.</div></div>
             </div>
           </div>
@@ -463,6 +480,7 @@
           <div class="field"><label for="setTplComics">Comics Template</label><div class="inline"><input type="text" id="setTplComics" class="input" data-template="comics" /><button class="btn btn-secondary" data-key="comics">Key</button></div><div class="tpl-preview" id="tprev-comics"></div><div class="token-key hidden" id="key-comics"></div></div>
         </div>
       </div>
+      <div id="settingsSaveErrorBottom" data-settings-error class="hidden" role="alert" style="margin-top:14px;padding:12px 14px;border:1px solid #ef4444;border-radius:8px;background:rgba(239,68,68,.15);overflow-wrap:anywhere"></div>
       <div style="margin-top:16px; display:flex; gap:10px; justify-content:flex-end;">
         <button class="btn btn-primary" id="btnSaveSettings">Save Settings</button>
       </div>
@@ -494,10 +512,11 @@
 
   <div id="connectionStatusNotice" class="connection-status-notice hidden" role="status" aria-live="polite"></div>
   <div id="toast" class="toast hidden"></div>
-  <script src="/dom-safe.js?v=1.0.3-beta.5"></script>
-  <script src="/settings-protection.js?v=1.0.3-beta.5"></script>
-  <script src="/app.js?v=1.0.3-beta.5"></script>
-  <script src="/v103.js?v=1.0.3-beta.5"></script>
-  <script src="/connection-status.js?v=1.0.3-beta.5"></script>
+  <script src="/dom-safe.js?v=1.0.3-beta.6"></script>
+  <script src="/settings-protection.js?v=1.0.3-beta.6"></script>
+  <script src="/app.js?v=1.0.3-beta.6"></script>
+  <script src="/v103.js?v=1.0.3-beta.6"></script>
+  <script src="/key-import.js?v=1.0.3-beta.6"></script>
+  <script src="/connection-status.js?v=1.0.3-beta.6"></script>
 </body>
 </html>

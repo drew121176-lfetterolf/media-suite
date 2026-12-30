@@ -34,11 +34,29 @@ async function start(root, initial, extra={}){
  const base='http://127.0.0.1:'+app.server.address().port;
  const chrome=[process.env.CHROME_PATH,'/usr/bin/google-chrome','/usr/bin/google-chrome-stable','/usr/bin/chromium','/usr/bin/chromium-browser'].find(p=>p&&fs.existsSync(p));
  const proc=spawn(chrome,['--headless=new','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--remote-debugging-port=0','--user-data-dir='+profile,'--window-size=1280,1000','about:blank'],{stdio:'ignore'});
+ let child=null;
+ let stopped=false;
+ const closeOriginal=async()=>{
+   if(stopped)return;
+   stopped=true;
+   app.server.closeAllConnections();
+   await app.close();
+ };
+ const stopChild=async()=>{
+   if(!child)return;
+   const c=child;child=null;
+   if(c.exitCode!==null||c.signalCode!==null)return;
+   const exited=new Promise(r=>c.once('exit',r));
+   c.kill('SIGTERM');
+   await Promise.race([exited,sleep(3000)]);
+   if(c.exitCode===null&&c.signalCode===null){c.kill('SIGKILL');await exited;}
+ };
  let ws;
  const close=async()=>{
   try{if(ws)ws.close();}catch{}
   if(proc.exitCode===null){const exited=new Promise(r=>proc.once('exit',r));proc.kill('SIGTERM');await Promise.race([exited,sleep(2000)]);if(proc.exitCode===null)proc.kill('SIGKILL');}
-  await app.close();
+  await stopChild();
+  await closeOriginal();
   await require('./cleanup').cleanupTemp(tmp);
  };
  try{
@@ -73,7 +91,26 @@ async function start(root, initial, extra={}){
  const values=()=>evaluate("Object.fromEntries("+JSON.stringify(Object.keys(fields))+".map(id=>[id,document.getElementById(id).value]))");
  const disk=()=>JSON.parse(fs.readFileSync(file,'utf8'));
  const count=()=>Object.values(fields).filter(p=>!!get(disk(),p)).length;
- return {tmp,configDir,mediaRoot,backupDir,file,app,base,send,evaluate,open,values,disk,count,errors,close};
+ const restart=async()=>{
+  await closeOriginal();
+  await stopChild();
+  const port=new URL(base).port;
+  child=spawn(process.execPath,[path.join(__dirname,'restart-server.js'),root,configDir,mediaRoot,tmp,port],{
+    stdio:['ignore','ignore','pipe','ipc']
+  });
+  const c=child;
+  let log='';
+  c.stderr.on('data',d=>{log+=d;});
+  const info=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error('Restart timed out: '+log)),10000);
+    c.once('message',m=>{clearTimeout(timer);resolve(m);});
+    c.once('exit',code=>{clearTimeout(timer);reject(new Error('Restarted server exited '+code+': '+log));});
+    c.once('error',e=>{clearTimeout(timer);reject(e);});
+  });
+  await open();
+  return info;
+ };
+ return {tmp,configDir,mediaRoot,backupDir,file,app,base,send,evaluate,open,restart,values,disk,count,errors,close};
  }catch(e){await close();throw e;}
 }
 

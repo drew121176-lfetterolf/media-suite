@@ -204,36 +204,89 @@ class BackupManager {
     }
     let parsed;
     try {
-      parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      parsed = JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
     } catch {
       throw new Error('Backup file is not valid JSON');
     }
-    if (!parsed || parsed.format !== 'media-suite-backup' || !parsed.settings || typeof parsed.settings !== 'object') {
-      throw new Error('Not a valid Media Suite backup file');
+    return this.restoreData(parsed, filePath);
+  }
+
+  restoreData(parsed, filePath = 'uploaded backup') {
+    if (!S.isObject(parsed) || parsed.format !== 'media-suite-backup' || !S.isObject(parsed.settings)) {
+      throw S.bad('Not a valid Media Suite backup file');
+    }
+    // Reject damaged sections before changing anything.
+    const defaults = require('./config').DEFAULT_SETTINGS;
+    for (const [key, value] of Object.entries(defaults)) {
+      if (S.isObject(value) && S.own(parsed.settings, key) && parsed.settings[key] !== null && !S.isObject(parsed.settings[key])) {
+        throw S.bad('Invalid backup: settings.' + key + ' must be an object');
+      }
+    }
+    if (parsed.learnedRules !== undefined) {
+      if (!Array.isArray(parsed.learnedRules)) throw S.bad('Invalid backup: learnedRules must be a list');
+      for (const r of parsed.learnedRules) {
+        if (!S.isObject(r) || !r.tab || (!r.pattern && !r.key) || !S.isObject(r.mapping)) {
+          throw S.bad('Invalid backup: learnedRules contains an invalid entry');
+        }
+      }
+    }
+    if (parsed.libraryLocations !== undefined && !S.isObject(parsed.libraryLocations)) {
+      throw S.bad('Invalid backup: libraryLocations must be an object');
+    }
+
+    const incomingSecrets = S.collectSecrets(parsed.settings);
+    if (parsed.includeApiKeys !== false) {
+      const invalid = [];
+      for (const [name, entry] of incomingSecrets) {
+        const v = entry.value;
+        if (typeof v === 'string' && v.trim() !== '' && !S.usable(v)) invalid.push(name);
+        else if (v !== undefined && v !== null && typeof v !== 'string') invalid.push(name);
+      }
+      if (invalid.length) {
+        throw S.bad('Backup was not restored because these credentials are invalid or masked: ' + invalid.join(', '));
+      }
     }
 
     const current = this.configStore.get();
-    const nextSettings = parsed.includeApiKeys === false
-      ? preserveExistingSecrets(parsed.settings, current)
-      : parsed.settings;
+    let nextSettings;
+    if (parsed.includeApiKeys === false) {
+      nextSettings = preserveExistingSecrets(parsed.settings, current);
+      // A backup marked as excluding keys must not supply credentials.
+      for (const [name, entry] of S.collectSecrets(nextSettings)) {
+        const existing = S.getAt(current, entry.path);
+        S.setAt(nextSettings, entry.path, S.hasValue(existing) ? existing : '');
+      }
+    } else {
+      nextSettings = structuredClone(parsed.settings);
+    }
 
+    // A partial backup that omits Transfer Mode keeps the user's current choice.
+    if (!S.own(nextSettings, 'mode') && nextSettings.transferModeMigratedV103 !== true) {
+      nextSettings.transferModeMigratedV103 = true;
+    }
     const migration = migrateTransferSettings(nextSettings);
     const saved = this.configStore.saveWithBackup(migration.settings, 'before-backup-restore');
     if (migration.migrated) logTransferMigration(migration.changed, 'restored backup');
 
-    if (this.rules && Array.isArray(parsed.learnedRules)) {
-      if (typeof this.rules.replaceAll === 'function') {
-        this.rules.replaceAll(parsed.learnedRules);
-      } else {
-        this.rules.clear();
-        for (const r of parsed.learnedRules) {
-          if (r && r.tab && r.key && r.value) this.rules.set(r.tab, r.key, r.value);
-        }
+    const disk = this.configStore.readDisk();
+    if (!disk) throw S.bad('Could not verify the restored settings.', 500);
+    if (parsed.includeApiKeys !== false) {
+      const missing = [];
+      for (const [name, entry] of incomingSecrets) {
+        if (S.usable(entry.value) && S.getAt(disk.data, entry.path) !== entry.value) missing.push(name);
       }
+      if (missing.length) throw S.bad('Could not verify restored credentials: ' + missing.join(', '), 500);
     }
 
-    if (this.locationMemory && parsed.libraryLocations && typeof parsed.libraryLocations === 'object') {
-      this.locationMemory.importAll(parsed.libraryLocations);
+    try {
+      if (this.rules && Array.isArray(parsed.learnedRules)) {
+        if (typeof this.rules.replaceAll === 'function') this.rules.replaceAll(parsed.learnedRules);
+      }
+      if (this.locationMemory && parsed.libraryLocations && typeof parsed.libraryLocations === 'object') {
+        this.locationMemory.importAll(parsed.libraryLocations);
+      }
+    } catch (err) {
+      throw S.bad('Settings were restored, but learned matches or library locations could not be restored: ' + err.message, 500);
     }
 
     return {

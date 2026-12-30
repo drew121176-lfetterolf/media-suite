@@ -1,0 +1,36 @@
+# Media Suite keys file
+# Fill in after each = sign, save, then in Media Suite go to
+# Settings > Import API Keys > Browse for .txt
+# Lines starting with # are ignored. A blank value keeps what's already saved.
+
+# --- Metadata ---
+TMDB_API_KEY=
+TVDB_API_KEY=
+ACOUSTID_API_KEY=
+COMICVINE_API_KEY=
+METRON_USERNAME=
+METRON_PASSWORD=
+
+# --- Plex ---
+PLEX_URL=http://192.168.50.87:32400
+PLEX_TOKEN=
+
+# --- AI services ---
+OLLAMA_URL=http://192.168.50.87:11434
+WHISPER_URL=http://192.168.50.87:9000
+
+# --- Sonarr / Radarr / Lidarr ---
+SONARR_URL=http://192.168.50.87:8989
+SONARR_API_KEY=
+RADARR_URL=http://192.168.50.87:7878
+RADARR_API_KEY=
+LIDARR_URL=http://192.168.50.87:8686
+LIDARR_API_KEY=
+
+# --- Prowlarr (9696 is Prowlarr's default port; change it if yours is different) ---
+PROWLARR_URL=http://192.168.50.87:9696
+PROWLARR_API_KEY=
+
+# --- Deluge ---
+DELUGE_URL=http://192.168.50.87:8112
+DELUGE_PASSWORD=

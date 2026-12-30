@@ -188,6 +188,7 @@
         await request('/api/settings/clear-secret', { field, confirm: true });
         input.value = '';
         baseline.set(id, '');
+        editedFields.delete(id);
         if (window.MediaSuiteConnections) window.MediaSuiteConnections.refresh();
         input.placeholder = '';
         refreshButtons();
@@ -205,6 +206,142 @@
     try { await reloadForms(); } catch (err) { notify(err.message); }
   });
 
-  window.MediaSuiteProtection = { record, stripUnchanged, canSave, showLoadProblem, refreshRecovery };
+  const editedFields = new Set();
+  function trackEdit(event) {
+    const input = event.target;
+    if (!input || !input.id || !input.matches('input,select,textarea')) return;
+    const view = document.getElementById('viewSettings');
+    if (view && view.contains(input) && input.type !== 'file' && !input.readOnly) editedFields.add(input.id);
+    if (input.id === 'setMode') return;
+  }
+  document.addEventListener('input', trackEdit, true);
+  document.addEventListener('change', trackEdit, true);
+
+  function captureEdits() {
+    const out = new Map();
+    for (const id of editedFields) {
+      const input = el(id);
+      if (input) out.set(id, input.type === 'checkbox' || input.type === 'radio' ? input.checked : input.value);
+    }
+    return out;
+  }
+  function restoreEdits(edits) {
+    for (const [id, value] of edits) {
+      const input = el(id);
+      if (!input) continue;
+      if (input.type === 'checkbox' || input.type === 'radio') input.checked = value;
+      else input.value = value;
+    }
+    if (edits.has('setMode') && window.MediaSuiteSyncTransferMode) window.MediaSuiteSyncTransferMode(edits.get('setMode'));
+  }
+  function clearSavedEdits(edits) {
+    const now = captureEdits();
+    for (const [id, value] of edits) if (now.get(id) === value) editedFields.delete(id);
+  }
+  function forgetEdit(id) { editedFields.delete(id); }
+  function discardEdits() { editedFields.clear(); }
+
+  async function checkedRequest(url, body) {
+    const opts = body === undefined ? { cache: 'no-store', headers: { 'Content-Type': 'application/json' } } : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store'
+    };
+    let res;
+    // Retry only read requests; never repeat a save automatically.
+    for (let attempt = 0; ; attempt++) {
+      try { res = await fetch(url, opts); break; }
+      catch (err) {
+        if (body === undefined && attempt < 2) {
+          await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)));
+          continue;
+        }
+        throw new Error('Could not reach Media Suite. ' + (err.message || ''));
+      }
+    }
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); }
+    catch { throw new Error('Media Suite returned an unexpected response (HTTP ' + res.status + ').'); }
+    if (!res.ok) throw new Error((data && data.error) || 'Request failed (HTTP ' + res.status + ').');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Media Suite returned an invalid response.');
+    if (data.ok === false || data.error) throw new Error(data.error || 'Request failed.');
+    return data;
+  }
+
+  function isMasked(v) {
+    if (typeof v !== 'string') return false;
+    const s = v.trim();
+    if (!s) return false;
+    const maskChars = ['*', '•', '●', '∙', '▪', '·'];
+    if ([...s].every(ch => maskChars.includes(ch))) return true;
+    if (s.length >= 4 && [...s.toLowerCase()].every(ch => ch === 'x')) return true;
+    const plain = [...s.toLowerCase()].filter(ch => !'[]()<>{}_'.includes(ch)).join('');
+    if (['redacted', 'masked'].includes(plain)) return true;
+    if (['hidden', 'unchanged', 'saved'].includes(plain) && plain !== s.toLowerCase()) return true;
+    if (['***', '•••', '●●●'].some(m => s.includes(m))) {
+      const runs = s.split('').filter(ch => ch === '*' || ch === '•' || ch === '●').length;
+      if (runs >= 3 && s.length - runs <= 12) return true;
+    }
+    return false;
+  }
+
+  function checkNewCredentials(patch) {
+    const rejected = [];
+    for (const [id, field, label] of fields) {
+      const value = get(patch, field);
+      if (value !== undefined && String(value) !== baseline.get(id) && isMasked(value)) rejected.push(label);
+    }
+    if (rejected.length) {
+      throw new Error('Enter the full value instead of a masked placeholder for: ' + rejected.join(', ') + '. Nothing was saved.');
+    }
+  }
+
+  function containers(value) {
+    return [...new Set(String(value || '').split(',').map(x => x.trim()).filter(Boolean))].join(', ');
+  }
+
+  function verifySaved(expected, actual) {
+    if (!actual || typeof actual !== 'object' || Array.isArray(actual)) {
+      throw new Error('Could not verify the saved settings.');
+    }
+    const missing = [];
+    function walk(want, have, p) {
+      if (want && typeof want === 'object' && !Array.isArray(want)) {
+        for (const [k, v] of Object.entries(want)) {
+          if (v !== undefined) walk(v, have && typeof have === 'object' ? have[k] : undefined, p ? p + '.' + k : k);
+        }
+        return;
+      }
+      let same = JSON.stringify(want) === JSON.stringify(have);
+      if (!same && p === 'dockerAutoStart.containers') same = containers(want) === containers(have);
+      if (!same && p === 'mode') {
+        const normalized = ['atomic', 'rename', 'atomic-move', 'atomic_move', 'rename-move'].includes(String(want).trim().toLowerCase())
+          ? 'atomic' : (String(want).trim().toLowerCase() === 'hardlink' ? 'hardlink' : 'move');
+        same = normalized === have;
+      }
+      if (!same) missing.push(labels[p] || p);
+    }
+    walk(expected, actual, '');
+    if (missing.length) throw new Error('These settings could not be verified as saved: ' + missing.join(', ') + '.');
+  }
+
+  function showSaveError(message) {
+    for (const box of document.querySelectorAll('[data-settings-error]')) {
+      box.textContent = message || '';
+      box.classList.toggle('hidden', !message);
+    }
+    const t = el('toast');
+    if (t) {
+      t.style.background = message ? '#ef4444' : '';
+      t.style.color = message ? '#ffffff' : '';
+    }
+  }
+
+  window.MediaSuiteProtection = {
+    record, stripUnchanged, canSave, showLoadProblem, refreshRecovery,
+    captureEdits, restoreEdits, clearSavedEdits, forgetEdit, discardEdits,
+    post: (url, body) => checkedRequest(url, body),
+    get: url => checkedRequest(url),
+    checkNewCredentials, verifySaved, showSaveError
+  };
   refreshRecovery();
 })();
