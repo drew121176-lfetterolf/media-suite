@@ -13,28 +13,24 @@ let fixtures;
 
 function makeFixtures() {
   if (fixtures) return fixtures;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-movie-fixtures-'));
-  const out = { dir };
-  try {
-    for (const [key, hdr, audio] of [['digger', true, 'ac3'], ['hunger', false, 'eac3']]) {
-      const file = path.join(dir, key + '.mkv');
-      const color = hdr ? ['-color_trc', 'smpte2084', '-color_primaries', 'bt2020', '-colorspace', 'bt2020nc'] : [];
-      const params = 'log-level=error:pools=1:frame-threads=1' + (hdr ? ':colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc' : '');
-      execFileSync('ffmpeg', [
-        '-hide_banner', '-loglevel', 'error', '-y',
-        '-f', 'lavfi', '-i', 'color=c=black:s=3840x2160:r=1',
-        '-f', 'lavfi', '-i', 'anullsrc=channel_layout=5.1:sample_rate=48000',
-        '-frames:v', '1', '-t', '0.2',
-        '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', params, ...color,
-        '-c:a', audio, '-metadata:s:a:0', 'language=eng', file
-      ], { stdio: 'pipe', timeout: 30000 });
-      out[key] = file;
-    }
-  } catch (e) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    throw e;
+  const out = {
+    digger: path.join(__dirname, '../fixtures/movie-digger.mkv'),
+    hunger: path.join(__dirname, '../fixtures/movie-hunger.mkv')
+  };
+  // CI runners may not have ffmpeg. Use recorded probe data there; use real ffprobe locally.
+  const available = execFileSync('/bin/sh', ['-c', 'command -v ffprobe || true'], { encoding: 'utf8' }).trim();
+  if (!available) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ms-probe-'));
+    const shim = path.join(dir, 'ffprobe');
+    fs.writeFileSync(shim, '#!' + process.execPath + '\n' +
+      "const fs=require('fs');\n" +
+      "const data=JSON.parse(fs.readFileSync(" + JSON.stringify(path.join(__dirname,'../fixtures/movie-probe.json')) + ",'utf8'));\n" +
+      "const f=fs.readFileSync(process.argv[process.argv.length-1]);\n" +
+      "const d=fs.readFileSync(" + JSON.stringify(out.hunger) + ");\n" +
+      "process.stdout.write(JSON.stringify(f.equals(d)?data.hunger:data.digger));\n", { mode: 0o755 });
+    process.env.PATH = dir + path.delimiter + process.env.PATH;
+    process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
   }
-  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
   fixtures = out;
   return out;
 }
